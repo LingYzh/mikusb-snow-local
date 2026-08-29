@@ -72,6 +72,9 @@ public static class GameData
     public static Dictionary<uint, DropExcel> DropData { get; private set; } = [];
     public static Dictionary<uint, DropGroupExcel> DropGroupData { get; private set; } = [];
     public static Dictionary<uint, GiftExchangeExcel> GiftExchangeData { get; private set; } = [];
+    public static Dictionary<uint, ActivityExcel> ActivityData { get; private set; } = [];
+    public static Dictionary<uint, GachaTryExcel> GachaTryData { get; private set; } = [];
+    public static Dictionary<uint, GachaTryGirlExcel> GachaTryGirlData { get; private set; } = [];
 }
 
 public static class GameResourceTemplateId
