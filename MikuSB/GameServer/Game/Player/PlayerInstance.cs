@@ -114,6 +114,7 @@ public class PlayerInstance(PlayerGameData data)
         await GrantEligibleWeaponParts();
         await GrantNonRewardWeaponParts();
         await GrantAllWeaponSkins();
+        await GrantOfflineProfilesAndPresentation();
         await GrantPresetSupportCards();
         await GrantRequestedMaterialTopUp();
         await RebuildPresetSupportCards();
@@ -439,6 +440,31 @@ public class PlayerInstance(PlayerGameData data)
         });
         DatabaseHelper.SaveDatabaseType(InventoryManager.InventoryData);
         DatabaseHelper.SaveDatabaseType(Data);
+    }
+
+    private async ValueTask GrantOfflineProfilesAndPresentation()
+    {
+        var inventoryChanged = false;
+        foreach (var profile in GameData.ProfileData.Values)
+        {
+            var item = await InventoryManager.AddProfileItem(
+                (ItemTypeEnum)profile.Genre,
+                profile.Detail,
+                profile.Particular,
+                profile.Level,
+                sendPacket: false);
+            inventoryChanged |= item != null;
+        }
+
+        var presentationChanged = ProfilePresentationPolicy.ApplyDefaults(
+            Data.ShowItems,
+            InventoryManager.InventoryData.Items.Values,
+            CharacterManager.CharacterData.Characters);
+
+        if (inventoryChanged)
+            DatabaseHelper.SaveDatabaseType(InventoryManager.InventoryData);
+        if (presentationChanged)
+            DatabaseHelper.SaveDatabaseType(Data);
     }
 
     private async ValueTask GrantPresetSupportCards()

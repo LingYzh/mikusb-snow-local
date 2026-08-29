@@ -1,5 +1,6 @@
 using MikuSB.Database;
 using MikuSB.Enums.Player;
+using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -19,7 +20,7 @@ public class PlayerSetting_SetProfileFace : ICallGSHandler
         if (req.HeadItemId > 0)
         {
             var item = player.InventoryManager.GetNormalItem(req.HeadItemId);
-            if (item == null)
+            if (item == null || !ProfilePresentationPolicy.IsValidFace(item))
             {
                 await CallGSRouter.SendScript(connection, "PlayerSetting_SetProfileFace", "{\"err\":\"error.BadParam\"}");
                 return;
@@ -29,7 +30,7 @@ public class PlayerSetting_SetProfileFace : ICallGSHandler
         if (req.FrameItemId > 0)
         {
             var item = player.InventoryManager.GetNormalItem(req.FrameItemId);
-            if (item == null)
+            if (item == null || !ProfilePresentationPolicy.IsValidFrame(item))
             {
                 await CallGSRouter.SendScript(connection, "PlayerSetting_SetProfileFace", "{\"err\":\"error.BadParam\"}");
                 return;
