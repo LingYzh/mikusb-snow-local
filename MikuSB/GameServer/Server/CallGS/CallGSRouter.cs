@@ -27,6 +27,8 @@ public static class CallGSRouter
     {
         if (req.Api.StartsWith("ShopLogic_", StringComparison.Ordinal) ||
             req.Api.StartsWith("Gacha_", StringComparison.Ordinal) ||
+            req.Api.StartsWith("Activity_", StringComparison.Ordinal) ||
+            req.Api.StartsWith("OnlineActivity_", StringComparison.Ordinal) ||
             req.Api is "Chapter_DealLevelSettlement" or "House_Request")
         {
             Logger.Info($"{req.Api} param={TrimParam(req.Param)}");

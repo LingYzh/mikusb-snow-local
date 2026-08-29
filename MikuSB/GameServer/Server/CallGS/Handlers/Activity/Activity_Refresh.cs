@@ -1,13 +1,14 @@
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Activity;
 
-// Client requests an activity state refresh. No s2c callback registered on client side.
-// param: {nId}
+using MikuSB.Data;
+using MikuSB.GameServer.Game.Activity;
+
 [CallGSApi("Activity_Refresh")]
 public class Activity_Refresh : ICallGSHandler
 {
-    public Task Handle(Connection connection, string param, ushort seqNo)
+    public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        // TODO: refresh activity state for the given nId
-        return Task.CompletedTask;
+        var decision = ActivityRequestPolicy.Resolve(param, GameData.ActivityData);
+        await CallGSRouter.SendScript(connection, "Activity_Refresh", decision.ResponsePayload);
     }
 }
