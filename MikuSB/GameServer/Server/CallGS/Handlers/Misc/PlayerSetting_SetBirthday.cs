@@ -38,7 +38,11 @@ public sealed class PlayerSetting_SetBirthday : ICallGSHandler
         var sync = new NtfSyncPlayer();
         sync.Custom[player.ToPackedAttrKey(BirthdayPolicy.StorageGroupId, BirthdayPolicy.StorageSid)] = birthday;
         sync.Custom[player.ToShiftedAttrKey(BirthdayPolicy.StorageGroupId, BirthdayPolicy.StorageSid)] = birthday;
-        await CallGSRouter.SendScript(connection, "PlayerSetting_SetBirthday", "{}", sync);
+        await CallGSRouter.SendScript(
+            connection,
+            "PlayerSetting_SetBirthday",
+            ProfileSettingResponsePolicy.SuccessPayload,
+            sync);
     }
 }
 

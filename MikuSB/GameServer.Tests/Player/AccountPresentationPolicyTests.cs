@@ -1,5 +1,7 @@
+using MikuSB.Database.Player;
 using MikuSB.Enums.Player;
 using MikuSB.GameServer.Game.Player;
+using MikuSB.Proto;
 using Xunit;
 
 namespace MikuSB.GameServer.Tests.Player;
@@ -63,5 +65,33 @@ public sealed class AccountPresentationPolicyTests
     public void TryPackBirthday_rejects_invalid_calendar_days(uint month, uint day)
     {
         Assert.False(BirthdayPolicy.TryPack(month, day, out _));
+    }
+
+    [Fact]
+    public void ProfileSettingSuccessPayload_is_json_null_for_void_setting_callbacks()
+    {
+        Assert.Equal("null", ProfileSettingResponsePolicy.SuccessPayload);
+    }
+
+    [Fact]
+    public void FriendProfile_push_uses_the_current_players_presentation_data()
+    {
+        var player = new PlayerInstance(new PlayerGameData
+        {
+            Uid = 24680,
+            Name = "Renamed operative",
+            Level = 77,
+            Gender = Sex.Male,
+            Signature = "Updated signature"
+        });
+
+        var profile = player.ToServerFriendProto();
+
+        Assert.Equal(24680u, profile.Pid);
+        Assert.Equal("Renamed operative", profile.Account);
+        Assert.Equal("Renamed operative", profile.Name);
+        Assert.Equal(77u, profile.Level);
+        Assert.Equal(Sex.Male, profile.Sex);
+        Assert.Equal("Updated signature", profile.Sign);
     }
 }

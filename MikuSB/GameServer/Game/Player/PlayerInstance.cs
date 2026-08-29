@@ -634,17 +634,7 @@ public class PlayerInstance(PlayerGameData data)
 
     public PlayerProfile ToServerFriendProto()
     {
-        var server = ConfigManager.Config.ServerOption.ServerProfile;
-        var proto = new PlayerProfile
-        {
-            Pid = (uint)server.Uid,
-            Account = server.Name,
-            Name = server.Name,
-            Sex = server.Gender,
-            Level = (uint)server.Level,
-            Sign = server.Signature
-        };
-        return proto;
+        return Data.ToProfileProto();
     }
 
     public Proto.Player ToPlayerProto(bool includeSupportCards = true)

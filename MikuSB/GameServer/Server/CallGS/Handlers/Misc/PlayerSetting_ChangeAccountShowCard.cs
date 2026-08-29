@@ -33,7 +33,11 @@ public sealed class PlayerSetting_ChangeAccountShowCard : ICallGSHandler
 
         var sync = new NtfSyncPlayer();
         sync.ShowItems.AddRange(player.Data.ShowItems);
-        await CallGSRouter.SendScript(connection, "PlayerSetting_ChangeAccountShowCard", "{}", sync);
+        await CallGSRouter.SendScript(
+            connection,
+            "PlayerSetting_ChangeAccountShowCard",
+            ProfileSettingResponsePolicy.SuccessPayload,
+            sync);
     }
 }
 

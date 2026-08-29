@@ -32,6 +32,10 @@ public sealed class PlayerSetting_ChangeAccountShowSkin : ICallGSHandler
 
         var sync = new NtfSyncPlayer();
         sync.ShowItems.AddRange(player.Data.ShowItems);
-        await CallGSRouter.SendScript(connection, "PlayerSetting_ChangeAccountShowSkin", "{}", sync);
+        await CallGSRouter.SendScript(
+            connection,
+            "PlayerSetting_ChangeAccountShowSkin",
+            ProfileSettingResponsePolicy.SuccessPayload,
+            sync);
     }
 }
