@@ -1,14 +1,12 @@
-using MikuSB.Data;
-using MikuSB.GameServer.Game.Activity;
-
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Activity;
 
 [CallGSApi("Activity_Flag")]
 public sealed class Activity_Flag : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var decision = ActivityRequestPolicy.Resolve(param, GameData.ActivityData);
-        await CallGSRouter.SendScript(connection, "Activity_Flag", decision.ResponsePayload);
+        // Like Activity_Refresh, this is a fire-and-forget client state update;
+        // there is intentionally no matching client s2c callback.
+        return Task.CompletedTask;
     }
 }

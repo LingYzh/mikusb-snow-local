@@ -1,5 +1,6 @@
 using Google.Protobuf;
 using MikuSB.Database;
+using MikuSB.GameServer.Server.Packet.Send.Friend;
 using MikuSB.Proto;
 
 namespace MikuSB.GameServer.Server.Packet.Recv.Login;
@@ -19,6 +20,8 @@ public class HandlerReqRename : Handler
         }
 
         await connection.SendPacket(CmdIds.RspRename);
+        if (player != null)
+            await connection.SendPacket(new PacketNtfUpdateFriend(player));
     }
 
     private static string? ParseDisplayName(byte[] data)
