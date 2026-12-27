@@ -22,6 +22,7 @@ function menu.Invalidate()
     login = login + 1
     local advertised = token ~= nil
     token, owner, pending = nil, nil, nil
+    if IBLogic and IBLogic.SetLocalMall then IBLogic.SetLocalMall(false) end
     if not advertised then return end
     local main = UI.GetUI("Main")
     if not main or not IsValid(main) then return end
@@ -56,6 +57,7 @@ function menu.Advertised(data)
     if token or not owner or data.nLocalMenuLogin ~= login or type(data.sLocalMenu) ~= "string"
         or #data.sLocalMenu ~= 32 or not me or Login.bOffLine or me:Id() ~= owner then return end
     token = data.sLocalMenu
+    if IBLogic and IBLogic.SetLocalMall then IBLogic.SetLocalMall(true) end
     menu.ShowButton(UI.GetUI("Main"))
 end
 

@@ -71,7 +71,7 @@ public static class OfflineActivityState
         var chapterChanged = OfflineActivityQuests.RecordChapterProgress(player);
         var levelChanged = OfflineActivityQuests.RecordPlayerLevel(player);
         var roleChanged = OfflineRoleStory.Refresh(player);
-        var supplyChanged = OfflineDailySupply.Refresh(player);
+        var supplyChanged = OfflineDailySupply.Refresh(player, dayOverride: player.SessionDay);
         var explorationChanged = ExplorationLogin.Initialize(player);
         var festivalChanged = FestivalLogin.Initialize(player);
         var achievements = new OfflineAchievements(player, null);
@@ -154,7 +154,7 @@ public static class OfflineActivityState
         OfflineCalendarEvents.Refresh(player, sync, today);
         OfflineDailyMissions.RefreshDay(player, sync, today);
         OfflineBattlePass.Refresh(player, sync, today);
-        OfflineDailySupply.Refresh(player, sync);
+        OfflineDailySupply.Refresh(player, sync, today);
         var house = new OfflineHouse(player, sync);
         house.RefreshPuzzle(today);
         house.RefreshEvent(today);

@@ -180,6 +180,12 @@ The optional [client overlay](MikuSB/ClientPatch/README.md) is built separately 
 
 部署脚本只更新本地运行环境。游戏内界面需使用匹配客户端版本的[自制活动包](MikuSB/ClientPatch/README.md)。更新前请单独备份现有自制包。启用单机中心后，从大厅右上角或设置末尾打开「单机中心 → 历期招募」，可以浏览当期、常驻和往期招募，也可以进入「CG 鉴赏」。视频均来自本机客户端。模组开发、类型提示与离线调试见 [Lua SDK 0.4.1](MikuSB/ModSDK/README.md)。
 
+## Local shop and monthly card / 本地商城与月卡
+
+Use the matching [client overlay](MikuSB/ClientPatch/README.md) and server together. A listed game-currency price comes out of the local balance. Cash-only products are free locally. The local checkout does not initiate platform payments.
+
+有游戏币价格的商品按折后标价扣本地余额，只有现金标价的商品显示「本地免扣」。月卡按 30 个签到日计，可续至两期。每日奖励随普通签到发放，先签到后开卡会补发当天奖励。新建存档仍默认全解锁，已有比特金、数据金和银币余额在重登时保留。
+
 ## Handoff / 交接
 
 See [HANDOFF.md](HANDOFF.md) for the current implementation state, deployment verification record, rollback context and Windows PowerShell constraints.

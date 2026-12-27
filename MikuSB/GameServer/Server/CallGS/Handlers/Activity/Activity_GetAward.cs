@@ -79,17 +79,30 @@ public sealed class Activity_GetAward : ICallGSHandler
                 await CallGSRouter.SendScript(connection, isShort ? "ShortSign" : "DaySign", $$"""{"nId":{{id}},"tbRewards":[]}""");
                 return;
             }
-            var today = OfflineActivityState.SignDayNow();
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var today = OfflineActivityState.SignDay(now);
             using var receipt = new ActivityReceipt(player);
             var (tag, status, lastClaim, changed) = OfflineActivityState.RefreshSign(player, id, isShort, today);
-            var rewards = OfflineSignRewards.Get(id, tag.Val, isShort);
+            IReadOnlyList<IReadOnlyList<uint>> rewards = OfflineSignRewards.Get(id, tag.Val, isShort);
             var sync = receipt.Sync;
             var previous = lastClaim.Val;
             var receive = status.Val == 1 && previous < today && rewards.Count > 0;
+            var capped = false;
             if (receive)
             {
                 status.Val = 2;
                 lastClaim.Val = today;
+                if (id == 1 && !isShort)
+                {
+                    var combined = rewards.ToList();
+                    if (!OfflineMonthCard.AddDaily(player, sync, now, combined))
+                    {
+                        await CallGSRouter.SendScript(connection, "DaySign", JsonSerializer.Serialize(new { nId = id, sErr = "error.BadParam", tbRewards = Array.Empty<int[]>() }));
+                        return;
+                    }
+                    capped = OfflineSignRewards.FitSupplies(player, combined);
+                    rewards = combined;
+                }
             }
             else rewards = [];
             RewardGrant.SyncAttr(player, sync, tag);
@@ -102,10 +115,11 @@ public sealed class Activity_GetAward : ICallGSHandler
                     LocalEventRewards.Slot))
                 {
                     rewards = [];
+                    capped = false;
                     sync = new NtfSyncPlayer();
                 }
             }
-            var payload = JsonSerializer.Serialize(new { nId = id, tbRewards = RewardGrant.ToAwardArray(rewards) });
+            var payload = JsonSerializer.Serialize(new { nId = id, tbRewards = RewardGrant.ToAwardArray(rewards), bCapped = capped });
             await CallGSRouter.SendScript(connection, isShort ? "ShortSign" : "DaySign", payload, sync);
             return;
         }
@@ -121,6 +135,13 @@ public sealed class Activity_GetAward : ICallGSHandler
                 ? JsonSerializer.Serialize(new { nId = id, tbRewards = RewardGrant.ToAwardArray([reward]) })
                 : JsonSerializer.Serialize(new { nId = id, sErr = result.Error });
             await CallGSRouter.SendScript(connection, "ActivityQuest_GetReward", payload, sync);
+            return;
+        }
+
+        if (id == 51 && activity.Class == "monthcard_reward")
+        {
+            var (result, sync) = await OfflineMonthCard.ClaimActivity(connection.Player!, activity, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            await CallGSRouter.SendScript(connection, "ActivityQuest_GetReward", result.ToJsonString(), sync);
             return;
         }
 

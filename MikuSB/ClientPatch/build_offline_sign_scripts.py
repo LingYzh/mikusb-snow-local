@@ -40,6 +40,7 @@ end
         '        UI.CloseConnection()\n'
         '        local callback = Sign.DaySignCallBack\n'
         '        Sign.DaySignCallBack = nil\n'
+        '        if tbParam and tbParam.bCapped then UI.ShowTip("部分签到材料已达持有上限，仅发放可收取的数量。") end\n'
         '        if callback then callback() end\n'
         '        if not UI.IsOpen("SignDay") then\n'
         '            Item.Gain(tbParam and tbParam.tbRewards)\n'

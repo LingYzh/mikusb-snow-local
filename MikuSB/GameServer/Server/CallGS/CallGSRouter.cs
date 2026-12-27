@@ -46,8 +46,8 @@ public static class CallGSRouter
 
     private const string ShopErrorCallback = "IBLogic_ChangeLimit";
 
-    // Both buy callbacks play PaySuccess unconditionally. The limit callback closes the
-    // pending dialog and leaves stock unchanged when a response has no nLimit.
+    // The local limit callback closes the waiting dialog and displays sErr without
+    // playing PaySuccess, removing a cart line or changing an existing nLimit.
     internal static Task RejectShopRequest(Connection connection, NtfSyncPlayer? sync = null, string? error = null) =>
         SendScript(connection, ShopErrorCallback, error == null ? "false" : JsonSerializer.Serialize(new { sErr = error }), sync!);
 

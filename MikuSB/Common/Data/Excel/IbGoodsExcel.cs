@@ -12,9 +12,16 @@ public class IbGoodsExcel : ExcelResource
     [JsonProperty("DIYItem")] private JToken? DiyItemRaw { get; set; }
     [JsonIgnore] public uint DiyItem => ReadUInt(DiyItemRaw);
     [JsonProperty("LimitTimes")] private JToken? LimitTimesRaw { get; set; }
+    [JsonProperty("LimitType")] private JToken? LimitTypeRaw { get; set; }
+    [JsonProperty("tbParam")] private JToken? ParametersRaw { get; set; }
     [JsonProperty("Item")] private JToken? ItemRaw { get; set; }
     [JsonProperty("Cost")] private JToken? CostRaw { get; set; }
     [JsonProperty("Cost2")] private JToken? Cost2Raw { get; set; }
+    [JsonProperty("OffRate")] public decimal? OffRate { get; set; }
+    [JsonProperty("OffStartTime")] public string? OffStartTime { get; set; }
+    [JsonProperty("OffEndTime")] public string? OffEndTime { get; set; }
+    [JsonProperty("StartTime")] public string? StartTime { get; set; }
+    [JsonProperty("EndTime")] public string? EndTime { get; set; }
     [JsonProperty("PcId")] public string PcId { get; set; } = "";
     [JsonProperty("IosId")] public string IosId { get; set; } = "";
     [JsonProperty("AndroidId")] public string AndroidId { get; set; } = "";
@@ -37,6 +44,9 @@ public class IbGoodsExcel : ExcelResource
 
     [JsonIgnore]
     public uint LimitTimes => ReadUInt(LimitTimesRaw);
+
+    [JsonIgnore] public uint LimitType => ReadUInt(LimitTypeRaw);
+    [JsonIgnore] public List<uint> Parameters => ReadUIntList(ParametersRaw);
 
     [JsonIgnore]
     public List<uint> Item => ReadUIntList(ItemRaw);

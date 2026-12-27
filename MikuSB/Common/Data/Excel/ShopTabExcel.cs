@@ -13,12 +13,16 @@ public class ShopTabExcel : ExcelResource
     [JsonProperty("Columns")] private JToken? ColumnsRaw { get; set; }
     [JsonProperty("RefreshRule")] private JToken? RefreshRuleRaw { get; set; }
     [JsonProperty("RefreshLimits")] private JToken? RefreshLimitsRaw { get; set; }
+    [JsonProperty("MoneyType")] private JToken? MoneyTypeRaw { get; set; }
+    [JsonProperty("RefreshFee")] private JToken? RefreshFeeRaw { get; set; }
 
     [JsonIgnore] public uint ShopId => JsonTokenLists.ReadUInt(ShopIdRaw);
     [JsonIgnore] public uint OnOff => JsonTokenLists.ReadUInt(OnOffRaw);
     [JsonIgnore] public uint Columns => JsonTokenLists.ReadUInt(ColumnsRaw);
     [JsonIgnore] public uint RefreshRule => JsonTokenLists.ReadUInt(RefreshRuleRaw);
     [JsonIgnore] public uint RefreshLimits => JsonTokenLists.ReadUInt(RefreshLimitsRaw);
+    [JsonIgnore] public uint MoneyType => JsonTokenLists.ReadUInt(MoneyTypeRaw);
+    [JsonIgnore] public List<uint> RefreshFee => JsonTokenLists.ReadUIntList(RefreshFeeRaw);
 
     public override uint GetId() => ShopId;
 

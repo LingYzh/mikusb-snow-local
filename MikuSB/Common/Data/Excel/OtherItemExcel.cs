@@ -18,6 +18,7 @@ public class OtherItemExcel : ExcelResource
     [JsonProperty("UseMode")] public JToken? UseModeRaw { get; set; }
     [JsonProperty("Param1")] public JToken? Param1Raw { get; set; }
     [JsonProperty("Param2")] public JToken? Param2Raw { get; set; }
+    [JsonProperty("Param3")] public JToken? Param3Raw { get; set; }
     [JsonProperty("GMnum")] public JToken? GMnumRaw { get; set; }
 
     [JsonIgnore]
@@ -28,6 +29,9 @@ public class OtherItemExcel : ExcelResource
 
     [JsonIgnore]
     public uint Param2 => ReadUInt(Param2Raw);
+
+    [JsonIgnore]
+    public uint Param3 => ReadUInt(Param3Raw);
 
     [JsonIgnore]
     public uint GMnum => ReadUInt(GMnumRaw);

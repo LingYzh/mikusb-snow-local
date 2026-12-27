@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using MikuSB.Data;
-using MikuSB.Database;
-using MikuSB.Database.Player;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
 
@@ -20,25 +20,26 @@ public class IBLogic_GoodsRedDot : ICallGSHandler
         if (ScriptRequest.Parse(param)?["tbList"] is not JsonArray { Count: > 0 } ids)
             return CallGSRouter.SendScript(connection, api, "null");
 
-        // Only a known item can have a red dot. Reading a red dot never buys anything.
-        var attrs = player.Data.Attrs;
-        var count = attrs.Count;
-        var changed = new List<PlayerAttr>();
+        using var receipt = new ShopReceipt(player, inventory: false);
+        var today = OfflineActivityState.SignDayNow();
         foreach (var id in ids.Select(ScriptRequest.UInt).Distinct())
-        {
-            if (id == 0 || !GameData.IbGoodsData.ContainsKey(id)) continue;
-            var attr = RewardGrant.GetOrCreateAttr(player, RedGroupId, id);
-            if (attr.Val != 0) continue;
-            changed.Add(attr);
-            attr.Val = 1;
-            RewardGrant.SyncAttr(player, sync, attr);
-        }
-        if (changed.Count > 0 && !DatabaseHelper.TrySaveDatabaseType(player.Data))
-        {
-            foreach (var entry in changed) entry.Val = 0;
-            attrs.RemoveRange(count, attrs.Count - count);
+            MarkViewed(player, sync, id, today);
+        if (sync.Custom.Count > 0 && !receipt.Commit())
             return CallGSRouter.SendScript(connection, api, "null");
-        }
         return CallGSRouter.SendScript(connection, api, "null", sync);
+    }
+
+    internal static void MarkViewed(PlayerInstance player, NtfSyncPlayer sync, uint id, uint today)
+    {
+        if (id == 0 || !GameData.IbGoodsData.ContainsKey(id)) return;
+        var attr = RewardGrant.GetOrCreateAttr(player, RedGroupId, id);
+        if (attr.Val != 0) return;
+        attr.Val = 1;
+        // Date the view immediately, even when the next login is on a later day.
+        if (id == OfflineDailySupply.GoodsId)
+        {
+            OfflineDailySupply.MarkPeriod(player, id, today);
+        }
+        RewardGrant.SyncAttr(player, sync, attr);
     }
 }

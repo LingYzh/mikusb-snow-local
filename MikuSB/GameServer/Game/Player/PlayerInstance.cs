@@ -828,6 +828,10 @@ public partial class PlayerInstance(PlayerGameData data)
 
             if (existingAttrs.TryGetValue((gid, sid), out var attr))
             {
+                // Initialize shop balances once. Serializing a player or
+                // rebuilding lobby attributes must not refund a prior checkout.
+                if (gid == 1 && sid is 3 or 5 or 7)
+                    continue;
                 if (gid == 187 && sid == 1 && attr.Val is 1 or 2)
                     continue; // Keep the explicit choice. The default for a new character remains veteran.
                 // A favor level with zero leftover points can be smaller than the lobby unlock marker.

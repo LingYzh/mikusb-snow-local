@@ -22,6 +22,7 @@ from adapters.modes import compose as modes
 from adapters.tower import compose as tower
 from adapters.duel import compose as duel
 from adapters.shop import compose as shop
+from adapters.mall import compose as mall
 from adapters.defend import compose as defend
 from adapters.boss import compose as boss
 from adapters.pool_details import compose as pool_details
@@ -47,17 +48,17 @@ def transforms():
                           ("tower", tower), ("duel", duel),
                           ("shop", shop), ("defend", defend), ("boss", boss)):
         register(group, {name: partial(module.compose, name) for name in module.FILES})
-    # The records and role jumps add to the final chooser and role callbacks.
-    # Keep the first transform's output as the input of the second one.
-    def extend(name, previous, text):
-        return pool_details.compose(name, previous(text))
+    # Additional changes to already adapted callbacks must preserve earlier fixes.
+    def extend(module, name, previous, text):
+        return module.compose(name, previous(text))
 
-    for name in pool_details.FILES:
-        if name in items:
-            origin, previous = items[name]
-            items[name] = origin + "+details", partial(extend, name, previous)
-        else:
-            register("details", {name: partial(pool_details.compose, name)})
+    for group, module in (("details", pool_details), ("mall", mall)):
+        for name in module.FILES:
+            if name in items:
+                origin, previous = items[name]
+                items[name] = origin + "+" + group, partial(extend, module, name, previous)
+            else:
+                register(group, {name: partial(module.compose, name)})
     return items
 
 

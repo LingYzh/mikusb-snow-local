@@ -65,7 +65,8 @@ internal static class ShopService
         return 0;
     }
 
-    public static JsonObject BuildGoodsList(PlayerInstance player, uint shopId, NtfSyncPlayer sync, bool refresh = false)
+    public static JsonObject BuildGoodsList(PlayerInstance player, uint shopId, NtfSyncPlayer sync,
+        bool refresh = false, uint? dayOverride = null)
     {
         IEnumerable<ShopGoodsExcel> goods;
         var history = OfflineDlcShops.IsHistorical(shopId);
@@ -78,13 +79,32 @@ internal static class ShopService
         else
             goods = [];
 
-        var refreshNumber = history ? 0u : GetRefreshRollNumber(player, shopId);
+        var state = history ? default : ReadShelf(player, shopId);
+        var tab = GameData.ShopTabData.GetValueOrDefault(shopId);
+        var today = dayOverride ?? OfflineActivityState.SignDayNow();
+        var expired = state.Expired(tab, today);
+        var refreshNumber = state.Roll;
+        var used = expired ? 0u : state.Used;
         if (refresh && !history)
+        {
+            if (tab == null || used >= tab.RefreshLimits)
+                return LocalTables.Error("tip.refresh_run_out");
+            var fees = tab.RefreshFee;
+            if (used >= fees.Count || tab.MoneyType is not (1 or 2 or 3))
+                return LocalTables.Error("error.BadParam");
+            if (!RewardGrant.TryConsumeCash(player, sync, tab.MoneyType, fees[(int)used]))
+                return LocalTables.Error("tip.gold_not_enough");
+            used++;
+        }
+        if (!history && (refresh || expired))
+        {
+            RestockShop(player, shopId, sync);
             refreshNumber = refreshNumber >= int.MaxValue ? 1u : refreshNumber + 1;
+        }
 
         var availableGoods = history ? goods.ToList() : goods.Where(x => x.Deliverable && OnlineShop.IsOpen(x.ShopId)).OrderBy(x => x.GoodsId).ToList();
         var displayLimit = availableGoods.Count;
-        if (GameData.ShopTabData.TryGetValue(shopId, out var tab) && tab.Columns > 0)
+        if (tab is { Columns: > 0 })
             displayLimit = Math.Min(displayLimit, checked((int)tab.Columns));
 
         // Shops with Columns configured are rotating shops.  Keep the first
@@ -114,12 +134,7 @@ internal static class ShopService
                 ["goodsid"] = (int)item.GoodsId,
                 ["discountindex"] = 0
             });
-            var state = new JsonObject
-            {
-                ["buynum"] = (int)GetBought(player, item.GoodsId),
-                ["invalidtime"] = 0
-            };
-            SetStringAttr(player, sync, ShopStrGroupId, GoodsStateStart + item.GoodsId, state.ToJsonString());
+            SyncGoodsPurchaseState(player, sync, item.GoodsId);
             count++;
         }
 
@@ -130,10 +145,9 @@ internal static class ShopService
             ["shopid"] = (int)shopId,
             ["version"] = history ? (int)OfflineDlcShops.Version(shopId) : 1,
             ["listversion"] = history ? 0 : 1,
-            // `refreshnum` is exclusively the client-visible quota.  Keep it
-            // at zero for offline testing so the UI always has its full set of
-            // manual refreshes available; rollnum preserves varied shelves.
-            ["refreshnum"] = 0,
+            // Automatic rotations change the roll without using a paid refresh.
+            ["refreshnum"] = used,
+            ["shelfday"] = Math.Max(today, state.Day),
             ["rollnum"] = (int)refreshNumber,
             ["displaynum"] = count,
             ["refreshtime"] = 0,
@@ -169,8 +183,9 @@ internal static class ShopService
             return CallGSRouter.SendScript(connection, callback, """{"goodsList":[]}""");
         using var receipt = new ShopReceipt(player, inventory: false);
         var sync = new NtfSyncPlayer();
-        if (refresh) RestockShop(player, id, sync);
         var shelf = BuildGoodsList(player, id, sync, refresh);
+        if (shelf["sErr"] != null)
+            return CallGSRouter.RejectShopRequest(connection, error: ScriptRequest.Text(shelf["sErr"]));
         if (history) shelf["nOfflinePeriod"] = period;
         if (receipt.Commit()) return CallGSRouter.SendScript(connection, callback, shelf.ToJsonString(), sync);
         return history ? HistoryError(connection, callback, period, id)
@@ -220,12 +235,12 @@ internal static class ShopService
     // (rather than deleting them) so an open client receives explicit zeroes.
     public static void RestockShop(PlayerInstance player, uint shopId, NtfSyncPlayer sync)
     {
-        if (OnlineShop.IsOnlineShop(shopId)) return;
+        if (OnlineShop.IsOnlineShop(shopId) || OfflineDlcShops.IsHistorical(shopId)) return;
         if (!GameData.ShopGoodsByShop.TryGetValue(shopId, out var goods))
             return;
 
         var restocked = 0;
-        foreach (var goodsId in goods.Select(x => x.GoodsId).Distinct())
+        foreach (var goodsId in goods.Where(x => x.LimitType != 5).Select(x => x.GoodsId).Distinct())
         {
             var attr = player.Data.Attrs.FirstOrDefault(x =>
                 x.Gid == BuyGroupId && x.Sid == goodsId);
@@ -257,28 +272,36 @@ internal static class ShopService
         SetStringAttr(player, sync, ShopStrGroupId, GoodsStateStart + goodsId, state.ToJsonString());
     }
 
-    private static uint GetRefreshRollNumber(PlayerInstance player, uint shopId)
+    private readonly record struct ShelfState(uint Roll, uint Used, uint Day)
+    {
+        internal bool Expired(ShopTabExcel? tab, uint today) =>
+            Day > 0 && Day < today && tab is { RefreshRule: >= 1 and <= 3 } &&
+            !OfflineDailySupply.SamePeriod(Day, today, tab.RefreshRule);
+    }
+
+    private static ShelfState ReadShelf(PlayerInstance player, uint shopId)
     {
         var raw = player.Data.StrAttrs
             .FirstOrDefault(x => x.Gid == ShopStrGroupId && x.Sid == shopId)?.Val;
         if (string.IsNullOrWhiteSpace(raw))
-            return 0;
+            return default;
 
         try
         {
             var data = JsonNode.Parse(raw) as JsonObject;
             // Migrate a shelf generated by the previous implementation once,
             // then retain the independent server-side roll counter.
-            return ToUInt(data?["rollnum"] ?? data?["refreshnum"]);
+            return new(ToUInt(data?["rollnum"] ?? data?["refreshnum"]),
+                ToUInt(data?["refreshnum"]), ToUInt(data?["shelfday"]));
         }
-        catch
+        catch (System.Text.Json.JsonException)
         {
-            return 0;
+            return default;
         }
     }
 
     internal static async Task<(List<uint>? Reward, string? Error)> BuyAsync(
-        PlayerInstance player, NtfSyncPlayer sync, ShopGoodsExcel goods, uint count)
+        PlayerInstance player, NtfSyncPlayer sync, ShopGoodsExcel goods, uint count, bool hasReceipt = false)
     {
         const string invalid = "error.BadParam";
         if (!OnlineShop.CanBuy(player, goods, count)) return (null, invalid);
@@ -332,8 +355,9 @@ internal static class ShopService
             if (!MailEquipment.CanGrant(card, template) ||
                 !await MailEquipment.Grant(player, sync, card, template, Random.Shared)) return (null, invalid);
         }
-        else await RewardGrant.GrantAsync(player, sync, reward);
-        if (sync.Items.Count == oldItems && sync.Custom.Count == oldCustom && sync.Core.Count == oldCore)
+        else if (!await ShopDelivery.GrantAsync(player, sync, [reward], hasReceipt)) return (null, invalid);
+        if (reward[0] == 1 && OfflineDlcShops.IsHistorical(goods.ShopId) &&
+            sync.Items.Count == oldItems && sync.Custom.Count == oldCustom && sync.Core.Count == oldCore)
             return (null, invalid);
 
         if (amount > 0 && (price.Count == 2 && !RewardGrant.TryConsumeCash(player, sync, price[0], amount) ||
@@ -371,8 +395,15 @@ internal static class ShopService
             return;
         }
         var sync = new NtfSyncPlayer();
+        if (!history && GameData.ShopTabData.TryGetValue(goods.ShopId, out var tab) &&
+            ReadShelf(player, goods.ShopId).Expired(tab, OfflineActivityState.SignDayNow()))
+        {
+            // A purchase can race the free rotation. Show the new shelf first.
+            await SendShelf(connection, new JsonObject { ["nShopId"] = goods.ShopId }.ToJsonString(), false);
+            return;
+        }
         using var receipt = new ShopReceipt(player);
-        var (reward, error) = await BuyAsync(player, sync, goods, count);
+        var (reward, error) = await BuyAsync(player, sync, goods, count, hasReceipt: true);
         if (history && reward != null && goods.Gdpln[0] == 1)
             BuildGoodsList(player, goods.ShopId, sync);
         if (reward == null || !receipt.Commit())

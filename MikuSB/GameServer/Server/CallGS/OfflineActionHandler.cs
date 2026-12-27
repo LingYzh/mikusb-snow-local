@@ -29,7 +29,7 @@ internal abstract class OfflineActionHandler : ICallGSHandler
         }
         var (payload, sync) = await Execute(connection.Player!, Api, args);
         if (CallGSRouter.ShopRequest(Api) && payload is JsonObject failed && failed["sErr"] != null)
-            await CallGSRouter.RejectShopRequest(connection, sync);
+            await CallGSRouter.RejectShopRequest(connection, sync, ScriptRequest.Text(failed["sErr"]));
         else if (CallGSRouter.SupportRequest(Api) && payload is JsonObject error && ScriptRequest.Text(error["sErr"]) is { } reason)
             await CallGSRouter.RejectSupportRequest(connection, reason);
         else if (responseApi.Length > 0)
