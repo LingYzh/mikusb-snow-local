@@ -1,119 +1,68 @@
+using MikuSB.Database;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.House;
+using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
 using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.House;
 
 [HouseFunc("GirlRegister")]
-public class GirlRegister : IHouseFuncHandler
-{
-    public async Task Handle(Connection connection, string param)
-    {
-        var root = HouseJson.ParseObject(param);
-        if (root == null) return;
-
-        var girlId = HouseJson.NumField(root, "GirlId");
-        var floorId = HouseJson.NumField(root, "FloorId");
-        var sync = new NtfSyncPlayer();
-        if (girlId > 0)
-        {
-            var bedroomSid = HouseAttr.GetNextBedroomSid(connection.Player!, (uint)floorId);
-            await HouseAttr.SetAsync(connection, HouseAttr.GirlRoomNumSid(girlId), HouseAttr.BedroomRegisteredNoRoom, sync);
-            if (bedroomSid != 0)  await HouseAttr.SetAsync(connection, bedroomSid, (uint)girlId, sync);
-        }
-            
-
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Synthesize(root), sync);
-    }
-}
-
 [HouseFunc("SetBedroomGirlId")]
-public class SetBedroomGirlId : IHouseFuncHandler
-{
-    public async Task Handle(Connection connection, string param)
-    {
-        var root = HouseJson.ParseObject(param);
-        if (root == null) return;
-
-        var bedroomId = HouseJson.NumField(root, "BedroomId");
-        var girlId = HouseJson.NumField(root, "GirlId");
-        var sync = new NtfSyncPlayer();
-        if (bedroomId > 0 && girlId > 0)
-            await HouseAttr.MoveGirlIntoRoomAsync(connection, girlId, bedroomId, sync);
-
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Synthesize(root), sync);
-    }
-}
-
 [HouseFunc("GirlRoomChange")]
-public class GirlRoomChange : IHouseFuncHandler
-{
-    public async Task Handle(Connection connection, string param)
-    {
-        var root = HouseJson.ParseObject(param);
-        if (root == null) return;
-
-        var girlId = HouseJson.NumField(root, "GirlId");
-        var roomId = HouseJson.NumField(root, "RoomId");
-        var oldRoomId = girlId > 0 ? (int)HouseAttr.Read(connection.Player!, HouseAttr.GirlRoomNumSid(girlId)) : 0;
-        var sync = new NtfSyncPlayer();
-        if (girlId > 0 && roomId > 0)
-            await HouseAttr.MoveGirlIntoRoomAsync(connection, girlId, roomId, sync);
-
-        var rsp = new JsonObject
-        {
-            ["FuncName"] = "GirlRoomChangeSuccess",
-            ["GirlId"] = girlId,
-            ["OldRoomId"] = oldRoomId,
-            ["NewRoomId"] = roomId
-        };
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Success(rsp), sync);
-    }
-}
-
 [HouseFunc("GirlLeaveRoom")]
-public class GirlLeaveRoom : IHouseFuncHandler
-{
-    public async Task Handle(Connection connection, string param)
-    {
-        var root = HouseJson.ParseObject(param);
-        if (root == null) return;
-
-        var bedroomId = HouseJson.NumField(root, "BedroomId");
-        var girlId = HouseJson.NumField(root, "GirlId");
-        var sync = new NtfSyncPlayer();
-        if (bedroomId > 0 && girlId > 0)
-        {
-            await HouseAttr.SetAsync(connection, HouseAttr.BedroomSlotSid(bedroomId), 0, sync);
-            await HouseAttr.SetAsync(connection, HouseAttr.GirlRoomNumSid(girlId), HouseAttr.BedroomRegisteredNoRoom, sync);
-        }
-
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Synthesize(root), sync);
-    }
-}
-
 [HouseFunc("ExchangeRoomGirl")]
-public class ExchangeRoomGirl : IHouseFuncHandler
+[HouseFunc("DoDailyTalk")]
+public class HouseBedroom : IHouseFuncHandler
 {
     public async Task Handle(Connection connection, string param)
     {
-        var root = HouseJson.ParseObject(param);
-        if (root == null) return;
-
-        var roomId1 = HouseJson.NumField(root, "RoomId1");
-        var roomId2 = HouseJson.NumField(root, "RoomId2");
+        if (HouseJson.ParseObject(param) is not { } request)
+            return;
+        var player = connection.Player!;
         var sync = new NtfSyncPlayer();
-        if (roomId1 > 0 && roomId2 > 0 && roomId1 != roomId2)
+        var reply = Process(player, request, sync);
+        if (sync.Custom.Count != 0)
+            DatabaseHelper.SaveDatabaseType(player.Data);
+        await CallGSRouter.SendScript(connection, "House_Request", reply, sync);
+    }
+
+    internal static string Process(PlayerInstance player, JsonObject request, NtfSyncPlayer sync)
+    {
+        var name = request["FuncName"]?.GetValue<string>() ?? "";
+        var girl = HouseJson.UInt(request["GirlId"]);
+        var house = new OfflineHouse(player, sync);
+        var today = OfflineActivityState.SignDayNow();
+        var room = HouseJson.UInt(request["RoomId"]);
+        var bedroom = HouseJson.UInt(request["BedroomId"]);
+        var old = house.Room(girl);
+        if (name == "DoDailyTalk")
         {
-            var slot1 = HouseAttr.BedroomSlotSid(roomId1);
-            var slot2 = HouseAttr.BedroomSlotSid(roomId2);
-            var girl1 = HouseAttr.Read(connection.Player!, slot1);
-            var girl2 = HouseAttr.Read(connection.Player!, slot2);
-            await HouseAttr.SetAsync(connection, slot1, girl2, sync);
-            await HouseAttr.SetAsync(connection, slot2, girl1, sync);
-            if (girl1 > 0) await HouseAttr.SetAsync(connection, HouseAttr.GirlRoomNumSid((int)girl1), (uint)roomId2, sync);
-            if (girl2 > 0) await HouseAttr.SetAsync(connection, HouseAttr.GirlRoomNumSid((int)girl2), (uint)roomId1, sync);
+            var story = house.DoDailyTalk(girl, today);
+            var response = new JsonObject { ["GirlId"] = girl, ["EventId"] = story };
+            HouseRequestScript.AddFavorFields(response, house);
+            return HouseRequestScript.Reply(name, story != 0, response);
         }
 
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Synthesize(root), sync);
+        var ok = name switch
+        {
+            "GirlRegister" => house.Register(girl, HouseJson.UInt(request["FloorId"])),
+            "SetBedroomGirlId" => house.Move(girl, bedroom),
+            "GirlRoomChange" => house.Move(girl, room),
+            "GirlLeaveRoom" => house.Leave(girl, bedroom),
+            "ExchangeRoomGirl" => house.Swap(HouseJson.UInt(request["RoomId1"]), HouseJson.UInt(request["RoomId2"])),
+            _ => false
+        };
+        if (ok)
+        {
+            house.RecordProgress();
+            house.RefreshEvent(today);
+        }
+        if (name == "GirlRoomChange")
+            return HouseRequestScript.Reply(name, ok, new JsonObject
+            {
+                ["GirlId"] = girl, ["OldRoomId"] = old, ["NewRoomId"] = house.Room(girl)
+            });
+        return ok ? HouseRequestScript.Synthesize(request) : HouseRequestScript.Reply(name, false);
     }
 }

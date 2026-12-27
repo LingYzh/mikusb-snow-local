@@ -1,9 +1,9 @@
+using System.Text.Json.Nodes;
+using MikuSB.Data;
 using MikuSB.Database;
 using MikuSB.Database.Player;
-using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Shop;
 
@@ -12,60 +12,33 @@ public class IBLogic_GoodsRedDot : ICallGSHandler
 {
     private const uint RedGroupId = 113;
 
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<IbGoodsRedDotParam>(param);
-        if (req?.GoodsIds == null || req.GoodsIds.Count == 0)
-        {
-            await CallGSRouter.SendScript(connection, "IBLogic_GoodsRedDot", "null");
-            return;
-        }
-
+        const string api = "IBLogic_GoodsRedDot";
         var player = connection.Player!;
         var sync = new NtfSyncPlayer();
-        var changed = false;
+        if (ScriptRequest.Parse(param)?["tbList"] is not JsonArray { Count: > 0 } ids)
+            return CallGSRouter.SendScript(connection, api, "null");
 
-        foreach (var goodsId in req.GoodsIds.Where(x => x > 0).Distinct())
+        // Only a known item can have a red dot. Reading a red dot never buys anything.
+        var attrs = player.Data.Attrs;
+        var count = attrs.Count;
+        var changed = new List<PlayerAttr>();
+        foreach (var id in ids.Select(ScriptRequest.UInt).Distinct())
         {
-            var attr = GetOrCreateAttr(player, RedGroupId, goodsId);
-            if (attr.Val > 0)
-                continue;
-
+            if (id == 0 || !GameData.IbGoodsData.ContainsKey(id)) continue;
+            var attr = RewardGrant.GetOrCreateAttr(player, RedGroupId, id);
+            if (attr.Val != 0) continue;
+            changed.Add(attr);
             attr.Val = 1;
-            SyncAttr(player, sync, attr);
-            changed = true;
+            RewardGrant.SyncAttr(player, sync, attr);
         }
-
-        if (changed)
-            DatabaseHelper.SaveDatabaseType(player.Data);
-
-        await CallGSRouter.SendScript(connection, "IBLogic_GoodsRedDot", "null", sync);
-    }
-
-    private static PlayerAttr GetOrCreateAttr(PlayerInstance player, uint gid, uint sid)
-    {
-        var attr = player.Data.Attrs.FirstOrDefault(x => x.Gid == gid && x.Sid == sid);
-        if (attr != null)
-            return attr;
-
-        attr = new PlayerAttr
+        if (changed.Count > 0 && !DatabaseHelper.TrySaveDatabaseType(player.Data))
         {
-            Gid = gid,
-            Sid = sid
-        };
-        player.Data.Attrs.Add(attr);
-        return attr;
+            foreach (var entry in changed) entry.Val = 0;
+            attrs.RemoveRange(count, attrs.Count - count);
+            return CallGSRouter.SendScript(connection, api, "null");
+        }
+        return CallGSRouter.SendScript(connection, api, "null", sync);
     }
-
-    private static void SyncAttr(PlayerInstance player, NtfSyncPlayer sync, PlayerAttr attr)
-    {
-        sync.Custom[player.ToPackedAttrKey(attr.Gid, attr.Sid)] = attr.Val;
-        sync.Custom[player.ToShiftedAttrKey(attr.Gid, attr.Sid)] = attr.Val;
-    }
-}
-
-internal sealed class IbGoodsRedDotParam
-{
-    [JsonPropertyName("tbList")]
-    public List<uint> GoodsIds { get; set; } = [];
 }

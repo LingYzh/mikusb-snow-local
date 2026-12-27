@@ -11,6 +11,9 @@ public class OtherItemExcel : ExcelResource
     public uint Particular { get; set; }
     public uint Level { get; set; }
     public string LuaType { get; set; } = "";
+    [JsonProperty("Expiration")] public string? Expiration { get; set; }
+    [JsonProperty("RecycleID")] public JToken? RecycleIdRaw { get; set; }
+    [JsonIgnore] public uint RecycleId => ReadUInt(RecycleIdRaw);
     [JsonProperty("Close")] public JToken? CloseRaw { get; set; }
     [JsonProperty("UseMode")] public JToken? UseModeRaw { get; set; }
     [JsonProperty("Param1")] public JToken? Param1Raw { get; set; }

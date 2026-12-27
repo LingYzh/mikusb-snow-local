@@ -1,136 +1,149 @@
+using System.Text.Json.Nodes;
 using MikuSB.Data;
-using MikuSB.Database;
+using MikuSB.Data.Excel;
+using MikuSB.Database.Inventory;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Inventory;
+using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Reward;
 using MikuSB.GameServer.Game.Support;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.SupporterCard;
 
 [CallGSApi("SupporterCard_Upgrade")]
-public class SupporterCard_Upgrade : ICallGSHandler
+internal sealed class SupporterCard_Upgrade : OfflineImmediateAction
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    internal override string ResponseApi(string api) => "Logistics_Upgrade";
+
+    internal override (JsonNode Payload, NtfSyncPlayer? Sync) Apply(PlayerInstance player, string api, JsonNode? args)
     {
-        var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<SupporterCardUpgradeParam>(param);
-        if (req == null || req.SupportCardUid == 0 || req.Materials == null || req.Materials.Count == 0)
-        {
-            await CallGSRouter.SendScript(connection, "Logistics_Upgrade", "{}");
-            return;
-        }
+        var bag = player.InventoryManager.InventoryData;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var targetId = Value(args, "Id");
+        if (args is not JsonObject request || request["tbMaterials"] is not JsonArray { Count: > 0 } materials ||
+            targetId == 0 || !bag.SupportCards.TryGetValue(targetId, out var target) || target.UniqueId != targetId ||
+            target.ItemCount != 1 || InventoryExpiry.Expired(target, now) ||
+            Template(target) is not { IsClosed: false } template || target.Level >= template.MaxLevel)
+            return (Error(), null);
 
-        var supportCard = player.InventoryManager.GetSupportCardItem((uint)req.SupportCardUid);
-        if (supportCard == null)
+        var chosen = new Dictionary<BaseGameItemInfo, uint>();
+        ulong experience = target.Exp, silver = 0;
+        foreach (var row in materials)
         {
-            await CallGSRouter.SendScript(connection, "Logistics_Upgrade", "{}");
-            return;
-        }
+            var id = Value(row, "Id");
+            var count = Value(row, "Num");
+            if (id == 0 || count == 0 || id == target.UniqueId ||
+                InventoryFlags.Find(bag, id) is not { } item || item.UniqueId != id || InventoryFlags.Protected(item) ||
+                InventoryExpiry.Expired(item, now) || (ulong)chosen.GetValueOrDefault(item) + count > item.ItemCount)
+                return (Error("tip.material_not_enough"), null);
 
-        var supportCardExcel = GameData.SupportCardData.FirstOrDefault(x => x.TemplateId == supportCard.TemplateId);
-        var maxLevel = supportCardExcel?.MaxLevel ?? 10;
-
-        // Validate all materials exist with sufficient count
-        foreach (var mat in req.Materials)
-        {
-            var item = player.InventoryManager.InventoryData.Items.GetValueOrDefault((uint)mat.Id);
-            if (item == null || item.ItemCount < mat.Num)
+            // LogisUp:GetCostExp includes the selected card's accumulated and current experience.
+            if (item is GameSupportCardInfo card)
             {
-                await CallGSRouter.SendScript(connection, "Logistics_Upgrade", "{}");
-                return;
+                if (count != 1 || card.ItemCount != 1 || bag.SupportCards.GetValueOrDefault(id) != card ||
+                    chosen.ContainsKey(card) || InventoryFlags.Equipped(player, id) ||
+                    SupportAffixStateService.HasAffix(card, SupportAffixStateService.PendingInitialAffixSlot) ||
+                    SupportAffixStateService.HasAffix(card, SupportAffixStateService.PendingMaxAffixSlot) ||
+                    Template(card) is not { IsClosed: false } source || card.Level > source.MaxLevel ||
+                    !GameData.RecycleData.TryGetValue(source.RecycleID, out var recycle) ||
+                    !decimal.TryParse(recycle.RecycleRatio?.ToString(), out var ratio) || ratio < 0)
+                    return (Error(), null);
+                uint.TryParse(recycle.RecycleBase?.ToString(), out var baseExp);
+                ulong past = baseExp;
+                for (uint l = 1; l < card.Level; l++) past += Need(source, l);
+                experience += (ulong)source.ProvideExp + card.Exp + (ulong)decimal.Floor(past * ratio);
+                silver += source.ConsumeGold;
             }
-        }
-
-        // Consume materials and accumulate exp
-        var syncItems = new List<Item>();
-        uint gainedExp = 0;
-
-        foreach (var mat in req.Materials)
-        {
-            var item = player.InventoryManager.InventoryData.Items[(uint)mat.Id];
-
-            // Look up ProvideExp: check SupportCardData first, then SuppliesData
-            uint provideExp = 0;
-            var scExcel = GameData.SupportCardData.FirstOrDefault(x => x.TemplateId == item.TemplateId);
-            if (scExcel != null)
-                provideExp = scExcel.ProvideExp;
-            else if (GameData.SuppliesData.TryGetValue(item.TemplateId, out var supExcel))
-                provideExp = supExcel.ProvideExp;
-            gainedExp += provideExp * (uint)mat.Num;
-
-            item.ItemCount -= (uint)mat.Num;
-            var proto = item.ToProto();
-            if (item.ItemCount == 0)
+            else
             {
-                player.InventoryManager.InventoryData.Items.Remove(item.UniqueId);
-                proto.Count = 0;
+                if (bag.Items.GetValueOrDefault(id) != item || !GameData.SuppliesData.TryGetValue(item.TemplateId, out var supply) ||
+                    supply.Detail != 3 || supply.ProvideExp == 0) return (Error(), null);
+                experience += (ulong)supply.ProvideExp * count;
+                silver += (ulong)supply.ConsumeGold * count;
             }
-            syncItems.Add(proto);
+            if (experience > uint.MaxValue || silver > uint.MaxValue) return (Error(), null);
+            chosen[item] = chosen.GetValueOrDefault(item) + count;
         }
 
-        // Apply exp and level up
-        if (supportCard.Level == 0) supportCard.Level = 1;
-        supportCard.Exp += gainedExp;
-        while (supportCard.Level < maxLevel)
+        var old = Math.Max(1u, target.Level);
+        var level = old;
+        while (level < template.MaxLevel)
         {
-            var expNeeded = GetExpNeeded(supportCard.Level);
-            if (expNeeded == 0 || supportCard.Exp < expNeeded) break;
-            supportCard.Exp -= expNeeded;
-            supportCard.Level++;
+            var need = Need(template, level);
+            if (need == 0) return (Error(), null);
+            if (experience < need) break;
+            experience -= need;
+            level++;
         }
-        if (supportCard.Level >= maxLevel)
-        {
-            supportCard.Exp = 0;
-            supportCard.Level = maxLevel;
 
-            // Unlock next affix slot when reaching max level for the first time
-            if (supportCardExcel != null)
+        // Resolve the last affix before spending, including older cards with a missing initial slot.
+        var finalSlot = template.TotalAffixCount;
+        (uint AffixId, uint Tier) unlocked = default;
+        if (level == template.MaxLevel && !SupportAffixStateService.HasAffix(target, finalSlot))
+        {
+            if (template.AffixPool.Count < finalSlot) return (Error(), null);
+            unlocked = SupportAffixService.GenerateRandomAffix(template.AffixPool[finalSlot - 1]);
+            if (unlocked.AffixId == 0 || unlocked.Tier == 0) return (Error(), null);
+        }
+
+        // Spending and leveling also update daily, season and achievement counters. These
+        // paths edit values in place or append new attributes. Preserve their existing objects.
+        var attrs = player.Data.Attrs;
+        var values = attrs.Select(a => a.Val).ToArray();
+        var stock = chosen.Keys.Select(item => (Item: item, Count: item.ItemCount)).ToArray();
+        var prior = (target.Level, target.Exp, Affixes: target.Affixs.ToList());
+        var saved = false;
+        try
+        {
+            var sync = new NtfSyncPlayer();
+            if (!RewardGrant.TryConsumeCash(player, sync, 3, (uint)silver)) return (Error("tip.gold_not_enough"), null);
+            foreach (var (item, count) in chosen)
             {
-                var currentSlots = Enumerable.Range(1, SupportAffixStateService.ActiveThirdAffixSlot)
-                    .Count(slot => SupportAffixStateService.HasAffix(supportCard, slot));
-                var totalSlots = supportCardExcel.TotalAffixCount;
-                if (currentSlots < totalSlots && currentSlots < supportCardExcel.AffixPool.Count)
+                if (item is GameSupportCardInfo)
                 {
-                    var poolId = supportCardExcel.AffixPool[currentSlots];
-                    var (affixId, tier) = SupportAffixService.GenerateRandomAffix(poolId);
-                    if (affixId > 0)
-                        SupportAffixStateService.SetAffix(supportCard, currentSlots + 1, affixId, tier);
+                    bag.SupportCards.Remove(item.UniqueId);
+                    item.ItemCount = 0;
+                    sync.Items.Add(item.ToProto());
                 }
+                else if (!RewardGrant.TryConsumeItem(player, sync, item, count)) return (Error(), null);
+            }
+
+            target.Level = level;
+            target.Exp = level == template.MaxLevel ? 0 : (uint)experience;
+            if (unlocked.AffixId != 0)
+                SupportAffixStateService.SetAffix(target, finalSlot, unlocked.AffixId, unlocked.Tier);
+            sync.Items.Add(target.ToProto());
+            if (level > old)
+            {
+                OfflineActivityQuests.RecordEvent(player, sync, 44, 0, level - old);
+                OfflineActivityQuests.RecordSevenDayInventory(player, sync);
+            }
+            saved = SupporterCardAffixShared.Commit(player, changedPlayer: true);
+            return saved ? (new JsonObject(), sync) : (Error(), null);
+        }
+        finally
+        {
+            if (!saved)
+            {
+                (target.Level, target.Exp, target.Affixs) = prior;
+                foreach (var (item, count) in stock)
+                {
+                    item.ItemCount = count;
+                    if (item is GameSupportCardInfo card) bag.SupportCards[item.UniqueId] = card;
+                    else bag.Items[item.UniqueId] = item;
+                }
+                attrs.RemoveRange(values.Length, attrs.Count - values.Length);
+                for (var i = 0; i < values.Length; i++) attrs[i].Val = values[i];
             }
         }
-
-        syncItems.Add(supportCard.ToProto());
-
-        DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
-
-        var sync = new NtfSyncPlayer();
-        sync.Items.AddRange(syncItems);
-
-        await CallGSRouter.SendScript(connection, "Logistics_Upgrade", "{}", sync);
     }
 
-    private static uint GetExpNeeded(uint level)
-    {
-        if (GameData.UpgradeExpData.TryGetValue((int)level, out var row))
-            return row.SusNeedExp;
-        return 0;
-    }
-}
+    private static SupportCardExcel? Template(GameSupportCardInfo card) =>
+        GameData.SupportCardData.FirstOrDefault(x => x.TemplateId == card.TemplateId);
 
-internal sealed class SupporterCardUpgradeParam
-{
-    [JsonPropertyName("Id")]
-    public int SupportCardUid { get; set; }
-
-    [JsonPropertyName("tbMaterials")]
-    public List<UpgradeMaterial> Materials { get; set; } = [];
-}
-
-internal sealed class UpgradeMaterial
-{
-    [JsonPropertyName("Id")]
-    public int Id { get; set; }
-
-    [JsonPropertyName("Num")]
-    public uint Num { get; set; }
+    private static uint Need(SupportCardExcel template, uint level) =>
+        !GameData.UpgradeExpData.TryGetValue((int)level, out var row) ? 0 :
+            template.Color == 5 ? row.SSRSusNeedExp : row.SusNeedExp;
 }

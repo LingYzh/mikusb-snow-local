@@ -1,37 +1,30 @@
-﻿using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
+using MikuSB.Database;
+using MikuSB.Proto;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Girl;
 
 [CallGSApi("RoleCard_SetSupporterTeamIndex")]
 public class RoleCard_SetSupporterTeamIndex : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<SetSupporterTeamIndexParam>(param);
-        if (req == null)
+        var request = ScriptRequest.Parse(param);
+        var id = Value(request, "Id");
+        var index = Value(request, "Index");
+        var manager = connection.Player!.CharacterManager;
+        if (id == 0 || index is < 1 or > 3 || manager.GetCharacterByGUID(id) is not { Count: > 0 } role ||
+            role.Expiration != 0 && role.Expiration <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            return CallGSRouter.RejectSupportRequest(connection);
+
+        var prior = role.SupportTeamIndex;
+        role.SupportTeamIndex = index;
+        if (prior != index && !DatabaseHelper.TrySaveDatabaseType(manager.CharacterData))
         {
-            await CallGSRouter.SendScript(connection, "RoleCard_SetSupporterTeamIndex", "{\"err\":\"error.BadParam\"}");
-            return;
+            role.SupportTeamIndex = prior;
+            return CallGSRouter.RejectSupportRequest(connection);
         }
-        var player = connection.Player!;
-        var cardData = player.CharacterManager.GetCharacterByGUID(req.CardId);
-        if (cardData == null) return;
-
-        cardData.SupportTeamIndex = req.Index;
-        var sync = new NtfSyncPlayer
-        {
-            Items = { cardData.ToProto() }
-        };
-        await CallGSRouter.SendScript(connection, "RoleCard_SetSupporterTeamIndex", "null", sync);
+        return CallGSRouter.SendScript(connection, "RoleCard_SetSupporterTeamIndex", "null",
+            new NtfSyncPlayer { Items = { role.ToProto() } });
     }
-}
-
-internal sealed class SetSupporterTeamIndexParam
-{
-    [JsonPropertyName("Id")]
-    public uint CardId { get; set; }
-    public uint Index { get; set; }
 }

@@ -1,11 +1,12 @@
 using MikuSB.Data;
-using MikuSB.Database;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Inventory;
 using MikuSB.Database.Inventory;
-using MikuSB.Database.Player;
 using MikuSB.Enums.Item;
 using MikuSB.Proto;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Girl;
 
@@ -20,15 +21,18 @@ public class GirlCard_UpdateLevel : ICallGSHandler
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<GirlCardUpdateLevelParam>(param);
-        if (req == null || req.Id == 0 || req.Materials == null || req.Materials.Count == 0)
+        GirlCardUpdateLevelParam? req;
+        try { req = JsonSerializer.Deserialize<GirlCardUpdateLevelParam>(param); }
+        catch (JsonException) { req = null; }
+        if (req == null || req.Id <= 0 || req.Materials == null || req.Materials.Count == 0)
         {
             await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "{\"sErr\":\"error.BadParam\"}");
             return;
         }
 
-        var card = player.CharacterManager.GetCharacterByGUID((uint)req.Id);
-        if (card == null)
+        var card = PresentationChange.Card(player, (uint)req.Id);
+        if (card == null || (req.BeforeLevel != null || req.BeforeExp != null) &&
+            (req.BeforeLevel != card.Level || req.BeforeExp != Math.Max(0, card.Exp)))
         {
             await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "{\"sErr\":\"error.BadParam\"}");
             return;
@@ -48,7 +52,7 @@ public class GirlCard_UpdateLevel : ICallGSHandler
             levelCap = card.Level;
         }
 
-        if (card.Level >= RoleMaxLevel)
+        if (card.Level >= levelCap || card.Level >= RoleMaxLevel)
         {
             await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "{\"sErr\":\"tip.card_max_level\"}");
             return;
@@ -57,16 +61,13 @@ public class GirlCard_UpdateLevel : ICallGSHandler
         var requestedMaterials = new Dictionary<uint, uint>();
         foreach (var row in req.Materials)
         {
-            if (row == null || row.Id == 0 || row.Num == 0)
-                continue;
-
+            if (row == null || row.Id <= 0 || row.Num == 0 ||
+                row.Num > uint.MaxValue - requestedMaterials.GetValueOrDefault((uint)row.Id))
+            {
+                await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", """{"sErr":"error.BadParam"}""");
+                return;
+            }
             requestedMaterials[(uint)row.Id] = requestedMaterials.GetValueOrDefault((uint)row.Id) + row.Num;
-        }
-
-        if (requestedMaterials.Count == 0)
-        {
-            await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "{\"sErr\":\"tip.material_not_enough\"}");
-            return;
         }
 
         ulong totalExp = 0;
@@ -74,13 +75,14 @@ public class GirlCard_UpdateLevel : ICallGSHandler
         foreach (var (itemId, count) in requestedMaterials)
         {
             var item = player.InventoryManager.GetNormalItem(itemId);
-            if (item == null || item.ItemCount < count)
+            if (!PresentationChange.Owns(item, ItemTypeEnum.TYPE_SUPPLIES) || item!.ItemCount < count || InventoryFlags.Protected(item))
             {
                 await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "{\"sErr\":\"tip.material_not_enough\"}");
                 return;
             }
 
-            if (!GameData.SuppliesData.TryGetValue(item.TemplateId, out var supplies) || supplies.ProvideExp == 0)
+            if (!GameData.SuppliesData.TryGetValue(item.TemplateId, out var supplies) ||
+                supplies is not { Genre: 5, Detail: 1, Particular: 1, Level: >= 1 and <= 4, ProvideExp: > 0 })
             {
                 await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "{\"sErr\":\"error.BadParam\"}");
                 return;
@@ -90,17 +92,26 @@ public class GirlCard_UpdateLevel : ICallGSHandler
             totalSilverCost += (ulong)supplies.ConsumeGold * count;
         }
 
-        var silverAttr = GetOrCreateAttr(player.Data, CashGroupId, SilverSid);
-        if ((ulong)silverAttr.Val < totalSilverCost)
+        var silverAttr = player.Data.Attrs.FirstOrDefault(x => x.Gid == CashGroupId && x.Sid == SilverSid);
+        if (silverAttr == null || silverAttr.Val < totalSilverCost)
         {
             await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "{\"sErr\":\"tip.material_not_enough\"}");
             return;
         }
 
+        var oldLevel = card.Level;
+        var (newLevel, newExp) = ApplyCardExp(card.Level, card.Exp, totalExp, levelCap);
+        if (newExp > int.MaxValue)
+        {
+            await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", """{"sErr":"error.BadParam"}""");
+            return;
+        }
         var syncItems = new List<Item>();
+        using var receipt = new CardProgressReceipt(player, card);
         foreach (var (itemId, count) in requestedMaterials)
         {
             var item = player.InventoryManager.GetNormalItem(itemId)!;
+            receipt.Watch(item);
             item.ItemCount -= count;
 
             if (item.ItemCount == 0)
@@ -116,37 +127,27 @@ public class GirlCard_UpdateLevel : ICallGSHandler
 
         silverAttr.Val -= checked((uint)totalSilverCost);
 
-        var (newLevel, newExp) = ApplyCardExp(card.Level, card.Exp, totalExp, levelCap);
         card.Level = newLevel;
         card.Exp = checked((int)newExp);
         syncItems.Add(card.ToProto());
 
-        DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
-        DatabaseHelper.SaveDatabaseType(player.CharacterManager.CharacterData);
-        DatabaseHelper.SaveDatabaseType(player.Data);
-
         var sync = new NtfSyncPlayer();
+        if (newLevel > oldLevel)
+        {
+            OfflineActivityQuests.RecordEvent(player, sync, 21, 0, newLevel - oldLevel);
+            OfflineActivityQuests.RecordSevenDayInventory(player, sync);
+        }
+        OfflineActivityQuests.RecordEvent(player, sync, 4, 3, (uint)totalSilverCost);
+        if (!receipt.Commit())
+        {
+            await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", """{"sErr":"error.BadParam"}""");
+            return;
+        }
         sync.Items.AddRange(syncItems);
         sync.Custom[player.ToPackedAttrKey(CashGroupId, SilverSid)] = silverAttr.Val;
         sync.Custom[player.ToShiftedAttrKey(CashGroupId, SilverSid)] = silverAttr.Val;
 
         await CallGSRouter.SendScript(connection, "GirlCard_UpdateLevel", "null", sync);
-    }
-
-    private static PlayerAttr GetOrCreateAttr(PlayerGameData data, uint gid, uint sid)
-    {
-        var attr = data.Attrs.FirstOrDefault(x => x.Gid == gid && x.Sid == sid);
-        if (attr != null)
-            return attr;
-
-        attr = new PlayerAttr
-        {
-            Gid = gid,
-            Sid = sid,
-            Val = 0
-        };
-        data.Attrs.Add(attr);
-        return attr;
     }
 
     private static Item BuildRemovedProto(BaseGameItemInfo item)
@@ -191,55 +192,13 @@ public class GirlCard_UpdateLevel : ICallGSHandler
 
     private static List<(uint AccountLevel, uint CardLevel)> LoadCardLevelLimit(int levelLimitId)
     {
-        var path = Path.Combine(
-            AppContext.BaseDirectory,
-            "Resources",
-            "item",
-            "level_limit.json");
-
-        if (!File.Exists(path))
-            return [];
-
-        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var row = LocalTables.Rows("item/level_limit").FirstOrDefault(x =>
+            LocalTables.Value(x, "ID") == levelLimitId && LocalTables.Value(x, "Type") == 1);
         var result = new List<(uint AccountLevel, uint CardLevel)>();
-
-        foreach (var row in doc.RootElement.EnumerateArray())
-        {
-            if (!row.TryGetProperty("ID", out var idProp) || idProp.GetInt32() != levelLimitId)
-                continue;
-
-            if (!row.TryGetProperty("Type", out var typeProp) || typeProp.GetInt32() != 1)
-                continue;
-
-            if (!row.TryGetProperty("Limit", out var limitProp) || limitProp.ValueKind != JsonValueKind.Object)
-                continue;
-
-            foreach (var property in limitProp.EnumerateObject())
-            {
-                if (!uint.TryParse(property.Name, out var accountLevel))
-                    continue;
-
-                uint cardLevel;
-                if (property.Value.ValueKind == JsonValueKind.Number)
-                {
-                    cardLevel = property.Value.GetUInt32();
-                }
-                else if (property.Value.ValueKind == JsonValueKind.String &&
-                         uint.TryParse(property.Value.GetString(), out var parsed))
-                {
-                    cardLevel = parsed;
-                }
-                else
-                {
-                    continue;
-                }
-
-                result.Add((accountLevel, cardLevel));
-            }
-
-            break;
-        }
-
+        if (row?["Limit"] is JsonObject limits)
+            foreach (var (key, value) in limits)
+                if (uint.TryParse(key, out var account) && uint.TryParse(value?.ToString(), out var level))
+                    result.Add((account, level));
         result.Sort((a, b) => a.AccountLevel.CompareTo(b.AccountLevel));
         return result;
     }
@@ -279,6 +238,13 @@ public class GirlCard_UpdateLevel : ICallGSHandler
 
 internal sealed class GirlCardUpdateLevelParam
 {
+    // Optional for unmodified clients. A retry can otherwise consume another batch without levelling up.
+    [JsonPropertyName("nBeforeLevel")]
+    public uint? BeforeLevel { get; set; }
+
+    [JsonPropertyName("nBeforeExp")]
+    public int? BeforeExp { get; set; }
+
     [JsonPropertyName("Id")]
     public int Id { get; set; }
 

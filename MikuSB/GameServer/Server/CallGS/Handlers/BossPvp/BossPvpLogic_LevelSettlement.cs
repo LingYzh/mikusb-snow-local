@@ -8,7 +8,7 @@ public class BossPvpLogic_LevelSettlement : ICallGSHandler
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var node = System.Text.Json.Nodes.JsonNode.Parse(param);
-        var (response, sync) = BossPvpService.HandleSettlement(connection.Player!, node);
+        var (response, sync) = BossPvpService.FinishAttempt(connection.Player!, node, won: true);
         await CallGSRouter.SendScript(connection, "BossPvpLogic_LevelSettlement", response.ToJsonString(), sync);
     }
 }

@@ -1,8 +1,7 @@
-using MikuSB.Data;
-using MikuSB.Data.Excel;
 using MikuSB.Database;
-using MikuSB.Database.Player;
+using MikuSB.GameServer.Game.Activity;
 using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,30 +11,23 @@ namespace MikuSB.GameServer.Server.CallGS.Handlers.Tower;
 [CallGSApi("ClimbTowerLogic_RecordProgres")]
 public class ClimbTowerLogic_RecordProgres : ICallGSHandler
 {
-    private const uint TowerGroupId = 3;
-    private const uint BasicProgressSid = 2;
-    private const uint AdvancedProgressSid = 3;
-    private const uint LevelStateSidBase = 10000;
-
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var player = connection.Player!;
         var req = JsonSerializer.Deserialize<ClimbTowerRecordProgressParam>(param);
-        if (req == null || req.LevelId == 0 || req.Area <= 0)
+        if (req == null || req.LevelId <= 0 || req.Area is < 1 or > 2 || req.StarMask is < 0 or > 7)
         {
             await CallGSRouter.SendScript(connection, "ClimbTowerLogic_RecordProgres", "{\"sErr\":\"error.BadParam\"}");
             return;
         }
 
-        var cycle = ResolveCurrentCycle(GameData.ClimbTowerTimeData.Values, DateTime.Now);
-        if (cycle == null)
-        {
-            await CallGSRouter.SendScript(connection, "ClimbTowerLogic_RecordProgres", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
-
-        var towerType = ResolveTowerType(cycle, (uint)req.LevelId);
-        if (towerType == 0)
+        var towerType = TowerProgress.Section(TowerProgress.CurrentCycle, (uint)req.LevelId);
+        var order = (uint)req.LevelId;
+        var checkpoint = player.Data.Attrs.FirstOrDefault(a => a.Gid == TowerProgress.Group &&
+            a.Sid == TowerProgress.CheckpointSid(towerType))?.Val ?? 0;
+        if (towerType == 0 || !TowerProgress.Playing(player, order) ||
+            req.Seed.HasValue && !TowerProgress.MatchesSeed(player, req.Seed.Value) ||
+            (checkpoint & 0x00ff_ffff) == order && (checkpoint >> 24) > req.Area + 1)
         {
             await CallGSRouter.SendScript(connection, "ClimbTowerLogic_RecordProgres", "{\"sErr\":\"error.BadParam\"}");
             return;
@@ -43,19 +35,21 @@ public class ClimbTowerLogic_RecordProgres : ICallGSHandler
 
         var sync = new NtfSyncPlayer();
 
-        var levelStateSid = LevelStateSidBase + (uint)req.LevelId;
-        var levelState = GetOrCreateAttr(player.Data, TowerGroupId, levelStateSid);
-        levelState.Val = MergeAreaStars(levelState.Val, req.Area, req.StarMask);
-        SyncAttr(sync, player, levelState);
+        var levelStateSid = TowerProgress.LevelStateBase + (uint)req.LevelId;
+        var levelState = RewardGrant.GetOrCreateAttr(player, TowerProgress.Group, levelStateSid);
+        var previousStars = levelState.Val;
+        levelState.Val = TowerProgress.MergeStars(levelState.Val, req.Area, req.StarMask);
+        RewardGrant.SyncAttr(player, sync, levelState);
+        OfflineActivityQuests.RecordPurgeProgress(player, sync, (uint)towerType, previousStars, levelState.Val, false);
 
-        var progressSid = towerType == 1 ? BasicProgressSid : AdvancedProgressSid;
-        var progressAttr = GetOrCreateAttr(player.Data, TowerGroupId, progressSid);
-        progressAttr.Val = req.Area >= 3 ? 0u : PackProgress((uint)req.LevelId, (uint)(req.Area + 1));
-        SyncAttr(sync, player, progressAttr);
+        var progressSid = TowerProgress.CheckpointSid(towerType);
+        var progressAttr = RewardGrant.GetOrCreateAttr(player, TowerProgress.Group, progressSid);
+        progressAttr.Val = ((uint)(req.Area + 1) << 24) | (uint)req.LevelId;
+        RewardGrant.SyncAttr(player, sync, progressAttr);
 
-        if (req.RoleHP.Count > 0 || req.TeamEnergy.HasValue)
+        if (req.RoleHP is { Count: > 0 } || req.TeamEnergy.HasValue)
         {
-            SaveRoleState(player, sync, towerType, req.RoleHP, req.TeamEnergy.GetValueOrDefault());
+            SaveRoleState(player, sync, towerType, req.RoleHP ?? [], req.TeamEnergy.GetValueOrDefault());
         }
 
         DatabaseHelper.SaveDatabaseType(player.Data);
@@ -69,134 +63,23 @@ public class ClimbTowerLogic_RecordProgres : ICallGSHandler
         List<List<int>> roleHp,
         int teamEnergy)
     {
-        var slotStart = towerType == 2 ? 4u : 1u;
+        var slotStart = TowerProgress.FirstSlot(towerType);
 
-        for (var slot = slotStart; slot < slotStart + 3; slot++)
-        {
-            var templateAttr = GetOrCreateAttr(player.Data, TowerGroupId, slot * 10);
-            var hpAttr = GetOrCreateAttr(player.Data, TowerGroupId, slot * 10 + 1);
-            templateAttr.Val = 0;
-            hpAttr.Val = 0;
-            SyncAttr(sync, player, templateAttr);
-            SyncAttr(sync, player, hpAttr);
-        }
-
-        for (var i = 0; i < Math.Min(roleHp.Count, 3); i++)
-        {
-            var row = roleHp[i];
-            if (row == null || row.Count < 2)
-                continue;
-
-            var slot = slotStart + (uint)i;
-            var templateAttr = GetOrCreateAttr(player.Data, TowerGroupId, slot * 10);
-            var hpAttr = GetOrCreateAttr(player.Data, TowerGroupId, slot * 10 + 1);
-            templateAttr.Val = (uint)Math.Max(0, row[0]);
-            hpAttr.Val = (uint)Math.Max(0, row[1]);
-            SyncAttr(sync, player, templateAttr);
-            SyncAttr(sync, player, hpAttr);
-        }
-
-        var energyAttr = GetOrCreateAttr(player.Data, TowerGroupId, slotStart * 10 + 2);
-        energyAttr.Val = (uint)Math.Max(0, teamEnergy);
-        SyncAttr(sync, player, energyAttr);
-    }
-
-    private static uint MergeAreaStars(uint currentValue, int area, int starMask)
-    {
-        var areaIndex = Math.Clamp(area, 1, 3) - 1;
-        var result = currentValue;
         for (var i = 0; i < 3; i++)
         {
-            if (((starMask >> i) & 1) == 0)
-                continue;
-
-            var bitIndex = areaIndex * 3 + i;
-            result |= 1u << bitIndex;
+            var row = i < roleHp.Count ? roleHp[i] : null;
+            var slot = slotStart + (uint)i;
+            var templateAttr = RewardGrant.GetOrCreateAttr(player, TowerProgress.Group, slot * 10);
+            var hpAttr = RewardGrant.GetOrCreateAttr(player, TowerProgress.Group, slot * 10 + 1);
+            templateAttr.Val = row is { Count: >= 2 } ? (uint)Math.Max(0, row[0]) : 0;
+            hpAttr.Val = row is { Count: >= 2 } ? (uint)Math.Max(0, row[1]) : 0;
+            RewardGrant.SyncAttr(player, sync, templateAttr);
+            RewardGrant.SyncAttr(player, sync, hpAttr);
         }
 
-        return result;
-    }
-
-    private static uint PackProgress(uint levelId, uint area) => (area << 24) | (levelId & 0x00FF_FFFF);
-
-    private static int ResolveTowerType(ClimbTowerTimeExcel cycle, uint levelId)
-    {
-        if (ContainsLevel(cycle.GetLevelGroups(1), levelId))
-            return 1;
-
-        if (ContainsLevel(cycle.GetLevelGroups(2), levelId))
-            return 2;
-
-        return 0;
-    }
-
-    private static bool ContainsLevel(IEnumerable<IReadOnlyList<uint>> groups, uint levelId)
-    {
-        return groups.Any(group => group.Any(id => id == levelId));
-    }
-
-    private static ClimbTowerTimeExcel? ResolveCurrentCycle(IEnumerable<ClimbTowerTimeExcel> configs, DateTime now)
-    {
-        var parsed = configs
-            .Select(x => new
-            {
-                Config = x,
-                Start = ParseConfigTime(x.StartTime),
-                End = ParseConfigTime(x.EndTime)
-            })
-            .Where(x => x.Start.HasValue && x.End.HasValue)
-            .OrderBy(x => x.Start)
-            .ToList();
-
-        var current = parsed.FirstOrDefault(x => x.Start <= now && now < x.End);
-        if (current != null)
-            return current.Config;
-
-        var latestStarted = parsed.LastOrDefault(x => x.Start <= now);
-        if (latestStarted != null)
-            return latestStarted.Config;
-
-        return parsed.FirstOrDefault()?.Config;
-    }
-
-    private static DateTime? ParseConfigTime(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        var normalized = raw.Trim().Trim('[', ']');
-        if (normalized.Length != 12)
-            return null;
-
-        return DateTime.TryParseExact(
-            normalized,
-            "yyyyMMddHHmm",
-            System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.None,
-            out var value)
-            ? value
-            : null;
-    }
-
-    private static PlayerAttr GetOrCreateAttr(PlayerGameData data, uint gid, uint sid)
-    {
-        var attr = data.Attrs.FirstOrDefault(x => x.Gid == gid && x.Sid == sid);
-        if (attr != null)
-            return attr;
-
-        attr = new PlayerAttr
-        {
-            Gid = gid,
-            Sid = sid
-        };
-        data.Attrs.Add(attr);
-        return attr;
-    }
-
-    private static void SyncAttr(NtfSyncPlayer sync, PlayerInstance player, PlayerAttr attr)
-    {
-        sync.Custom[player.ToPackedAttrKey(attr.Gid, attr.Sid)] = attr.Val;
-        sync.Custom[player.ToShiftedAttrKey(attr.Gid, attr.Sid)] = attr.Val;
+        var energyAttr = RewardGrant.GetOrCreateAttr(player, TowerProgress.Group, slotStart * 10 + 2);
+        energyAttr.Val = (uint)Math.Max(0, teamEnergy);
+        RewardGrant.SyncAttr(player, sync, energyAttr);
     }
 }
 
@@ -207,6 +90,9 @@ internal sealed class ClimbTowerRecordProgressParam
 
     [JsonPropertyName("nArea")]
     public int Area { get; set; }
+
+    [JsonPropertyName("nSeed")]
+    public uint? Seed { get; set; }
 
     [JsonPropertyName("nStar")]
     public int StarMask { get; set; }

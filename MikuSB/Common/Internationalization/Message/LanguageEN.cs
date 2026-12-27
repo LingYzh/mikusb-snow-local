@@ -1,6 +1,18 @@
-﻿namespace MikuSB.Internationalization.Message;
+namespace MikuSB.Internationalization.Message;
 
 #region Root
+
+public class SoloTextEN
+{
+    public string Desc => "Check local activities for an online player";
+    public string Usage => "Use the launcher or /solo <activity> @UID to check progress";
+}
+
+public class RewardTextEN
+{
+    public string Desc => "Check and claim earned meal and base rewards for an online player";
+    public string Usage => "Usage: /reward status @UID, /reward meal <1-2> @UID, /reward house <1-6> @UID";
+}
 
 public class LanguageEN
 {
@@ -91,6 +103,8 @@ public class CommandTextEN
     public GirlTextEN Girl { get; } = new();
     public GiveAllTextEN GiveAll { get; } = new();
     public DebugTextEN Debug { get; } = new();
+    public SoloTextEN Solo { get; } = new();
+    public RewardTextEN Reward { get; } = new();
     public GameCommandTextEN Game { get; } = new();
 }
 
@@ -246,7 +260,7 @@ public class GiveAllTextEN
 public class DebugTextEN
 {
     public string Desc => "Toggle debug packet output";
-    public string Usage => "Usage: /debug [on|off|simple|detail|file]";
+    public string Usage => "Usage: /debug [on|off|simple|detail|file|stats]";
     public string Enabled => "Debug packet output enabled.";
     public string Disabled => "Debug packet output disabled.";
     public string SimpleEnabled => "Simple debug packet output enabled.";

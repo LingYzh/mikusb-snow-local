@@ -1,0 +1,8 @@
+{
+  "activities": [
+    {"id": 36, "name": "星海回响", "hasMain": true,  "current": true},
+    {"id": 34, "name": "流光假日", "hasMain": true,  "current": false},
+    {"id": 7,  "name": "雪原演练", "hasMain": false, "current": false},
+    {"id": 1,  "name": "初次集结", "hasMain": false, "current": false}
+  ]
+}

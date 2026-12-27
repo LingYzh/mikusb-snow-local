@@ -2,10 +2,13 @@ using MikuSB.Data;
 using MikuSB.Data.Excel;
 using MikuSB.Database;
 using MikuSB.Database.Inventory;
-using MikuSB.Database.Player;
+using MikuSB.GameServer.Game.Community;
+using MikuSB.GameServer.Game.Inventory;
+using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Reward;
 using MikuSB.GameServer.Game.Support;
 using MikuSB.Proto;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.SupporterCard;
 
@@ -19,77 +22,95 @@ internal static class SupporterCardAffixShared
         return GameData.SupportCardData.FirstOrDefault(x => x.TemplateId == card.TemplateId);
     }
 
-    public static async Task SendResetResponse(Connection connection, NtfSyncPlayer? sync = null)
-    {
-        await CallGSRouter.SendScript(connection, "SupporterCard_ResetAffix", "null", sync!);
-    }
+    public static Task SendResetResponse(Connection connection, NtfSyncPlayer? sync = null) =>
+        sync == null ? CallGSRouter.RejectSupportRequest(connection) :
+            CallGSRouter.SendScript(connection, "SupporterCard_ResetAffix", "null", sync);
 
-    public static async Task SendSelectResponse(Connection connection, NtfSyncPlayer? sync = null)
-    {
-        await CallGSRouter.SendScript(connection, "SupporterCard_SelectAffix", "null", sync!);
-    }
+    public static Task SendSelectResponse(Connection connection, NtfSyncPlayer? sync = null) =>
+        sync == null ? CallGSRouter.RejectSupportRequest(connection) :
+            CallGSRouter.SendScript(connection, "SupporterCard_SelectAffix", "null", sync);
 
-    public static List<Item> ConsumeCostItems(Connection connection, IEnumerable<IReadOnlyList<uint>> costs)
+    internal static NtfSyncPlayer? Reset(PlayerInstance player, uint uid, int slot, uint fixedId = 0)
     {
-        var player = connection.Player!;
-        var syncItems = new List<Item>();
+        var bag = player.InventoryManager.InventoryData;
+        var initial = slot is 1 or 2;
+        var pending = initial ? SupportAffixStateService.PendingInitialAffixSlot : SupportAffixStateService.PendingMaxAffixSlot;
+        if (uid == 0 || !bag.SupportCards.TryGetValue(uid, out var card) || card.UniqueId != uid ||
+            card.Expiration != 0 || card.ItemCount != 1 || GetExcel(card) is not { IsClosed: false } excel ||
+            slot is < 1 or > 3 || excel.AffixPool.Count < slot || !SupportAffixStateService.HasAffix(card, slot) ||
+            SupportAffixStateService.HasAffix(card, pending) ||
+            initial && slot > excel.InitialAffixCount || !initial && (card.Level < 16 || fixedId != 0) ||
+            !GameData.SupportAffixPoolData.TryGetValue(excel.AffixPool[slot - 1], out var pool)) return null;
 
+        // The fixed picker offers only the first group of this slot, excluding the other active trait.
+        var excluded = GetActiveAffixIds(card, slot).ToHashSet();
+        uint id, tier;
+        if (fixedId > 0)
+        {
+            if (fixedId > int.MaxValue || excluded.Contains(fixedId) ||
+                pool.Groups.FirstOrDefault().Affixs?.Contains((int)fixedId) != true ||
+                GameData.SupportAffixData.GetValueOrDefault((int)fixedId)?.TierCount is not > 0) return null;
+            id = fixedId;
+            tier = SupportAffixService.GenerateTier(id);
+        }
+        else (id, tier) = SupportAffixService.GenerateRandomAffix(excel.AffixPool[slot - 1], excluded);
+        if (id == 0 || tier == 0 || excluded.Contains(id) ||
+            GameData.SupportAffixData.GetValueOrDefault((int)id)?.TierCount is not > 0) return null;
+
+        IReadOnlyList<IReadOnlyList<uint>> costs = !initial ? [excel.AffixCost] :
+            fixedId > 0 ? [excel.FixedAffixCost] : excel.InitialAffixCost;
+        var deductions = new Dictionary<BaseGameItemInfo, uint>();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach (var cost in costs)
         {
-            if (cost.Count < 5)
-                continue;
-
-            var templateId = GameResourceTemplateId.FromGdpl(cost);
-            var item = player.InventoryManager.InventoryData.Items.Values.FirstOrDefault(x => x.TemplateId == templateId);
-            if (item == null || item.ItemCount < cost[4])
-                throw new InvalidOperationException("support affix material not enough");
-
-            item.ItemCount -= cost[4];
-            var proto = item.ToProto();
-            if (item.ItemCount == 0)
-            {
-                player.InventoryManager.InventoryData.Items.Remove(item.UniqueId);
-                proto.Count = 0;
-            }
-            syncItems.Add(proto);
+            if (cost is not [5, <= ushort.MaxValue, <= ushort.MaxValue, <= ushort.MaxValue, > 0]) return null;
+            var template = GameResourceTemplateId.FromGdpl(cost);
+            if (!GameData.SuppliesData.ContainsKey(template) ||
+                player.InventoryManager.GetNormalItemByTemplateId(template) is not { UniqueId: > 0 } item ||
+                bag.Items.GetValueOrDefault(item.UniqueId) != item || InventoryFlags.Protected(item) ||
+                InventoryExpiry.Expired(item, now) || (ulong)deductions.GetValueOrDefault(item) + cost[4] > item.ItemCount)
+                return null;
+            deductions[item] = deductions.GetValueOrDefault(item) + cost[4];
         }
+        if (deductions.Count == 0) return null;
 
-        return syncItems;
-    }
-
-    public static bool HasEnoughItems(Connection connection, IEnumerable<IReadOnlyList<uint>> costs)
-    {
-        var items = connection.Player!.InventoryManager.InventoryData.Items.Values;
-        return costs.All(cost =>
+        var countReset = initial && fixedId == 0;
+        var counter = player.Data.Attrs.FirstOrDefault(a => a.Gid == BaseGid && a.Sid == FixedResetSid);
+        if (countReset && counter?.Val == uint.MaxValue) return null;
+        var oldIndex = card.AffixId;
+        var oldAffixes = card.Affixs.ToList();
+        var sync = new NtfSyncPlayer();
+        foreach (var (item, amount) in deductions)
         {
-            if (cost.Count < 5)
-                return false;
-
-            var templateId = GameResourceTemplateId.FromGdpl(cost);
-            var item = items.FirstOrDefault(x => x.TemplateId == templateId);
-            return item != null && item.ItemCount >= cost[4];
-        });
+            item.ItemCount -= amount;
+            if (item.ItemCount == 0) bag.Items.Remove(item.UniqueId);
+            sync.Items.Add(item.ToProto());
+        }
+        SupportAffixStateService.SetAffix(card, pending, id, tier);
+        if (initial) card.AffixId = (uint)slot;
+        if (countReset)
+        {
+            var total = counter ?? RewardGrant.GetOrCreateAttr(player, BaseGid, FixedResetSid);
+            total.Val++;
+            RewardGrant.SyncAttr(player, sync, total);
+        }
+        sync.Items.Add(card.ToProto());
+        if (Commit(player, countReset)) return sync;
+        card.Affixs = oldAffixes;
+        card.AffixId = oldIndex;
+        foreach (var (item, amount) in deductions)
+        {
+            item.ItemCount += amount;
+            bag.Items[item.UniqueId] = item;
+        }
+        if (countReset && counter != null) counter.Val--;
+        else if (countReset) player.Data.Attrs.RemoveAll(a => a.Gid == BaseGid && a.Sid == FixedResetSid);
+        return null;
     }
 
-    public static PlayerAttr GetOrCreateAttr(PlayerGameData data, uint gid, uint sid)
-    {
-        var attr = data.Attrs.FirstOrDefault(x => x.Gid == gid && x.Sid == sid);
-        if (attr != null)
-            return attr;
-
-        attr = new PlayerAttr { Gid = gid, Sid = sid, Val = 0 };
-        data.Attrs.Add(attr);
-        return attr;
-    }
-
-    public static void SetAttr(Connection connection, NtfSyncPlayer sync, uint gid, uint sid, uint value)
-    {
-        var player = connection.Player!;
-        var attr = GetOrCreateAttr(player.Data, gid, sid);
-        attr.Val = value;
-        sync.Custom[player.ToPackedAttrKey(gid, sid)] = value;
-        sync.Custom[player.ToShiftedAttrKey(gid, sid)] = value;
-    }
+    internal static bool Commit(PlayerInstance player, bool changedPlayer) => CommunityStore.Transaction(() =>
+        DatabaseHelper.TrySaveDatabaseType(player.InventoryManager.InventoryData) &&
+        (!changedPlayer || DatabaseHelper.TrySaveDatabaseType(player.Data)));
 
     public static IEnumerable<uint> GetActiveAffixIds(GameSupportCardInfo card, params int[] ignoreSlots)
     {
@@ -105,49 +126,26 @@ internal static class SupporterCardAffixShared
         }
     }
 
-    public static void Save(Connection connection)
+    internal static NtfSyncPlayer? Select(PlayerInstance player, string param, bool initial)
     {
-        var player = connection.Player!;
-        DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
-        DatabaseHelper.SaveDatabaseType(player.Data);
+        var request = ScriptRequest.Parse(param);
+        if (request?["SelectNew"] is not JsonValue choice || !choice.TryGetValue<bool>(out var accept)) return null;
+        var uid = ScriptRequest.UInt(request["Id"]);
+        var slot = initial ? ScriptRequest.UInt(request["Index"]) : 3u;
+        var pending = initial ? SupportAffixStateService.PendingInitialAffixSlot : SupportAffixStateService.PendingMaxAffixSlot;
+        if (uid == 0 || player.InventoryManager.GetSupportCardItem(uid) is not { Expiration: 0 } card ||
+            card.UniqueId != uid || initial && (slot is not (1 or 2) || card.AffixId != slot) ||
+            !SupportAffixStateService.HasAffix(card, pending)) return null;
+
+        var previous = card.Affixs.ToList();
+        var index = card.AffixId;
+        if (accept) SupportAffixStateService.CopyAffix(card, pending, (int)slot);
+        SupportAffixStateService.ClearAffix(card, pending);
+        // The local server lets the player choose either initial slot again after resolving a preview.
+        if (initial) card.AffixId = 0;
+        if (Commit(player, changedPlayer: false)) return new NtfSyncPlayer { Items = { card.ToProto() } };
+        card.Affixs = previous;
+        card.AffixId = index;
+        return null;
     }
-}
-
-internal sealed class SupporterCardIdParam
-{
-    [JsonPropertyName("Id")]
-    public int SupportCardUid { get; set; }
-}
-
-internal sealed class SupporterCardSelectParam
-{
-    [JsonPropertyName("Id")]
-    public int SupportCardUid { get; set; }
-
-    [JsonPropertyName("SelectNew")]
-    public bool SelectNew { get; set; }
-}
-
-internal sealed class SupporterCardResetInitialParam
-{
-    [JsonPropertyName("Id")]
-    public int SupportCardUid { get; set; }
-
-    [JsonPropertyName("Index")]
-    public int Index { get; set; }
-
-    [JsonPropertyName("FixedId")]
-    public uint FixedId { get; set; }
-}
-
-internal sealed class SupporterCardSelectInitialParam
-{
-    [JsonPropertyName("Id")]
-    public int SupportCardUid { get; set; }
-
-    [JsonPropertyName("Index")]
-    public int Index { get; set; }
-
-    [JsonPropertyName("SelectNew")]
-    public bool SelectNew { get; set; }
 }

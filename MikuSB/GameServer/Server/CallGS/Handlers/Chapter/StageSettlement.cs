@@ -1,6 +1,11 @@
 using MikuSB.Data;
+using MikuSB.Data.Excel;
+using MikuSB.Database;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.House;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Reward;
+using MikuSB.GameServer.Server.CallGS.Handlers.Daily;
 using MikuSB.Proto;
 using MikuSB.Util;
 using System.Text.Json.Nodes;
@@ -10,13 +15,19 @@ namespace MikuSB.GameServer.Server.CallGS.Handlers.Chapter;
 internal static class StageSettlement
 {
     private static readonly Logger Logger = new("Stage");
-    private static readonly Random Rng = new();
-    private const uint RewardClaimGroupId = 201;
 
-    public static async Task<(JsonNode Payload, NtfSyncPlayer Sync)> GrantAsync(
+    // Current player/moppingup.json permits nine runs for both daily and role stages.
+    internal const uint MaxSweeps = 9;
+
+    public static Task<(JsonNode Payload, NtfSyncPlayer Sync)> GrantAsync(
+        PlayerInstance player, JsonNode? tbParam, bool wrapShowAward) =>
+        GrantWithTeamAsync(player, tbParam, wrapShowAward, 0);
+
+    internal static async Task<(JsonNode Payload, NtfSyncPlayer Sync)> GrantWithTeamAsync(
         PlayerInstance player,
         JsonNode? tbParam,
-        bool wrapShowAward)
+        bool wrapShowAward,
+        uint team)
     {
         var sync = new NtfSyncPlayer();
         var awards = new List<List<uint>>();
@@ -30,26 +41,50 @@ internal static class StageSettlement
             return (empty, sync);
         }
 
-        if (IsExplicitFail(tbParam))
+        if (IsExplicitFail(tbParam) ||
+            (GameData.RoleLevelData.TryGetValue(levelId, out var role) && OfflineRoleStory.IsReplay(role) &&
+             OfflineRoleStory.ConsumeReplay(player, sync, role, 1) != null))
         {
+            DatabaseHelper.SaveDatabaseType(player.Data);
             JsonNode empty = wrapShowAward
                 ? new JsonObject { ["tbShowAward"] = new JsonArray() }
                 : new JsonArray();
             return (empty, sync);
         }
 
-        var firstClear = !IsRewardClaimed(player, levelId);
-        CollectStageAwards(levelId, firstClear, awards);
+        var firstClear = !OfflineActivityQuests.HasStageClear(player, levelId);
+        var doubled = OfflineMultDrop.Consume(player, sync, levelId, 1) != 0;
+        CollectStageAwards(levelId, firstClear, awards, doubled);
         awards = MergeAwards(awards);
         await RewardGrant.GrantManyAsync(player, sync, awards);
+        RecordStageActivityProgress(player, sync, levelId, 1);
+        if (!wrapShowAward && tbParam is JsonObject report)
+            OfflineAchievements.RecordBattle(player, sync, report, !GameData.RoleLevelData.ContainsKey(levelId));
+        if (tbParam is JsonObject resultData && GameData.ChapterLevelData.TryGetValue(levelId, out var chapter))
+        {
+            var stars = ReadUInt(resultData["nStar"]) & chapter.StarMask;
+            if (stars != 0)
+            {
+                var progress = RewardGrant.GetOrCreateAttr(player, 21, levelId);
+                progress.Val |= stars;
+                RewardGrant.SyncAttr(player, sync, progress);
+            }
+        }
 
         if (firstClear)
         {
-            var attr = RewardGrant.GetOrCreateAttr(player, RewardClaimGroupId, levelId);
+            var attr = RewardGrant.GetOrCreateAttr(player, OfflineActivityQuests.StageClearGroup, levelId);
             attr.Val = 1;
             RewardGrant.SyncAttr(player, sync, attr);
+            OfflineLimitedTrial.OnStageClear(player, sync, levelId);
+            if (GameData.ChapterLevelData.ContainsKey(levelId))
+                OfflineActivityQuests.RecordChapterProgress(player, sync);
+            else if (GameData.DailyLevelData.TryGetValue(levelId, out var daily) &&
+                     daily.Type == DailyLevelExcel.CombatTrainingType)
+                OfflineActivityQuests.RecordCombatTraining(player, sync);
         }
 
+        RecordStageGrowth(player, sync, levelId, 1, team);
         RewardGrant.Save(player);
         Logger.Info($"Settlement level={levelId} first={firstClear} awards={awards.Count}");
 
@@ -72,23 +107,25 @@ internal static class StageSettlement
     public static async Task<(JsonArray Awards, NtfSyncPlayer Sync)> GrantMoppingUpAsync(
         PlayerInstance player,
         JsonNode? tbParam,
-        uint multiple)
+        uint multiple,
+        NtfSyncPlayer? sync = null)
     {
-        var sync = new NtfSyncPlayer();
+        sync ??= new NtfSyncPlayer();
         var levelId = ReadLevelId(tbParam);
-        if (levelId == 0)
+        if (levelId == 0 || multiple is 0 or > MaxSweeps)
         {
-            Logger.Warn($"Mopping-up missing level id: {tbParam?.ToJsonString() ?? "null"}");
+            Logger.Warn($"Invalid mopping-up level={levelId} multiple={multiple}");
             return (new JsonArray(), sync);
         }
 
         var allAwards = new List<List<uint>>();
+        var team = tbParam is JsonObject request ? OfflineHouse.CaptureTeam(player, ReadUInt(request["nTeamID"])) : 0;
         var results = new JsonArray();
-        var actualMultiple = Math.Clamp(multiple, 1u, 20u);
-        for (var i = 0u; i < actualMultiple; i++)
+        var doubled = OfflineMultDrop.Consume(player, sync, levelId, multiple);
+        for (var i = 0u; i < multiple; i++)
         {
             var attemptAwards = new List<List<uint>>();
-            CollectStageAwards(levelId, firstClear: false, attemptAwards);
+            CollectStageAwards(levelId, firstClear: false, attemptAwards, i < doubled);
             attemptAwards = MergeAwards(attemptAwards);
             allAwards.AddRange(attemptAwards);
 
@@ -98,12 +135,62 @@ internal static class StageSettlement
         }
 
         await RewardGrant.GrantManyAsync(player, sync, allAwards);
+        RecordStageActivityProgress(player, sync, levelId, multiple);
+        RecordStageGrowth(player, sync, levelId, multiple, team);
         RewardGrant.Save(player);
-        Logger.Info($"MoppingUp level={levelId} multiple={actualMultiple} awards={allAwards.Count}");
+        Logger.Info($"MoppingUp level={levelId} multiple={multiple} awards={allAwards.Count}");
         return (results, sync);
     }
 
-    private static void CollectStageAwards(uint levelId, bool firstClear, List<List<uint>> awards)
+    private static void RecordStageGrowth(PlayerInstance player, NtfSyncPlayer sync, uint levelId, uint attempts, uint team)
+    {
+        uint cost = 0;
+        int exp = 0;
+        if (GameData.ChapterLevelData.TryGetValue(levelId, out var chapter))
+        {
+            cost = chapter.VigorCost;
+            exp = chapter.PlayerExp;
+        }
+        else if (GameData.DailyLevelData.TryGetValue(levelId, out var daily))
+        {
+            cost = daily.VigorCost;
+            exp = daily.PlayerExp;
+        }
+        else if (GameData.RoleLevelData.TryGetValue(levelId, out var role))
+        {
+            cost = role.VigorCost;
+            exp = role.PlayerExp;
+        }
+        OfflinePlayerGrowth.GrantStageExperience(player, sync, exp, attempts);
+        uint vigor = cost * attempts;
+        OfflineHouse.GrantBattleFavor(player, sync, team, vigor);
+        if (vigor == 0)
+            return;
+
+        OfflineEnergyExchange.AddVigor(player, sync, vigor);
+        OfflineJigsawPuzzle.AddVigor(player, sync, vigor);
+        OfflineActivityQuests.RecordEvent(player, sync, 4, 4, vigor);
+    }
+
+    private static void RecordStageActivityProgress(PlayerInstance player, NtfSyncPlayer sync, uint levelId, uint attempts)
+    {
+        if (GameData.DailyLevelData.TryGetValue(levelId, out var daily))
+        {
+            DailyLogistics.Record(player, sync, daily, attempts);
+            OfflineActivityQuests.RecordEvent(player, sync, daily.Type == DailyLevelExcel.CombatTrainingType ? 91u : 10u,
+                levelId, attempts);
+            if (OfflineMultDrop.IsRegularAction(levelId))
+                OfflineActivityQuests.RecordEvent(player, sync, 60, 2, attempts);
+        }
+        else if (GameData.RoleLevelData.TryGetValue(levelId, out var role))
+            OfflineRoleStory.RecordPass(player, sync, role, attempts);
+        else if (!GameData.ChapterLevelData.ContainsKey(levelId))
+            return;
+        OfflineActivityQuests.RecordEvent(player, sync, 2, levelId, attempts);
+        OfflineActivityQuests.RecordEvent(player, sync, 14, levelId, attempts);
+    }
+
+    private static void CollectStageAwards(uint levelId, bool firstClear, List<List<uint>> awards, bool doubleDrops)
     {
         List<uint> firstDrop = [];
         List<uint> baseDrop = [];
@@ -146,6 +233,8 @@ internal static class StageSettlement
         // rewards and usually contain the same rows, so never grant both.
         if (awards.Count == beforeRegularDrops)
             AddRows(awards, showAward);
+        if (doubleDrops)
+            awards.AddRange(awards.Skip(beforeRegularDrops).ToArray());
 
         if (firstClear)
         {
@@ -176,7 +265,7 @@ internal static class StageSettlement
         {
             if (!GameData.DropGroupData.TryGetValue(groupId, out var group))
                 continue;
-            result.AddRange(group.Roll(Rng));
+            result.AddRange(group.Roll(Random.Shared));
         }
 
         return result;
@@ -205,10 +294,7 @@ internal static class StageSettlement
         }).ToList();
     }
 
-    private static bool IsRewardClaimed(PlayerInstance player, uint levelId) =>
-        player.Data.Attrs.Any(x => x.Gid == RewardClaimGroupId && x.Sid == levelId && x.Val > 0);
-
-    private static bool IsExplicitFail(JsonNode? tbParam)
+    internal static bool IsExplicitFail(JsonNode? tbParam)
     {
         if (tbParam is not JsonObject obj)
             return false;
@@ -219,18 +305,19 @@ internal static class StageSettlement
         return false;
     }
 
-    private static uint ReadLevelId(JsonNode? tbParam)
+    internal static uint ReadLevelId(JsonNode? tbParam)
     {
         if (tbParam is JsonValue direct)
-            return ShopLikeUInt(direct);
+            return ReadUInt(direct);
         if (tbParam is not JsonObject obj)
             return 0;
 
-        foreach (var key in new[] { "nId", "nID", "nLevelID", "nLevelId", "nLevel", "nStageId", "nStageID" })
+        // Daily_EnterLevel sends both the dungeon category (nID) and the stage (nLevelID).
+        foreach (var key in new[] { "nLevelID", "nLevelId", "nId", "nID", "nLevel", "nStageId", "nStageID" })
         {
             if (obj.TryGetPropertyValue(key, out var node))
             {
-                var id = ShopLikeUInt(node);
+                var id = ReadUInt(node);
                 if (id > 0)
                     return id;
             }
@@ -239,7 +326,7 @@ internal static class StageSettlement
         return 0;
     }
 
-    private static uint ShopLikeUInt(JsonNode? node)
+    internal static uint ReadUInt(JsonNode? node)
     {
         if (node is not JsonValue value)
             return 0;
@@ -247,9 +334,9 @@ internal static class StageSettlement
             return u;
         if (value.TryGetValue<int>(out var i) && i > 0)
             return (uint)i;
-        if (value.TryGetValue<long>(out var l) && l > 0)
+        if (value.TryGetValue<long>(out var l) && l is > 0 and <= uint.MaxValue)
             return (uint)l;
-        if (value.TryGetValue<string>(out var s) && uint.TryParse(s, out var parsed))
+        if (uint.TryParse(ScriptRequest.Text(value), out var parsed))
             return parsed;
         return 0;
     }

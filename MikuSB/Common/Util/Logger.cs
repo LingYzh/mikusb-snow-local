@@ -5,6 +5,7 @@ namespace MikuSB.Util;
 
 public class Logger(string moduleName)
 {
+    public static bool ConsoleEnabled { get; set; } = true;
     private static FileInfo? LogFile;
     private static readonly object _lock = new();
     private readonly string ModuleName = moduleName;
@@ -13,12 +14,15 @@ public class Logger(string moduleName)
     {
         lock (_lock)
         {
-            var savedInput = IConsole.Input.ToList(); // Copy
-            IConsole.RedrawInput("", false);
-            AnsiConsole.MarkupLine($"[[[bold deepskyblue3_1]{DateTime.Now:HH:mm:ss}[/]]] " +
-                               $"[[[gray]{ModuleName}[/]]] [[[{(ConsoleColor)level}]{level}[/]]] " +
-                               $"{message.Replace("[", "[[").Replace("]", "]]")}");
-            IConsole.RedrawInput(savedInput);
+            if (ConsoleEnabled)
+            {
+                var savedInput = IConsole.Input.ToList(); // Copy
+                IConsole.RedrawInput("", false);
+                AnsiConsole.MarkupLine($"[[[bold deepskyblue3_1]{DateTime.Now:HH:mm:ss}[/]]] " +
+                                   $"[[[gray]{ModuleName}[/]]] [[[{(ConsoleColor)level}]{level}[/]]] " +
+                                   $"{message.Replace("[", "[[").Replace("]", "]]")}");
+                IConsole.RedrawInput(savedInput);
+            }
 
             var logMessage = $"[{DateTime.Now:HH:mm:ss}] [{ModuleName}] [{level}] {message}";
             WriteToFile(logMessage);
@@ -31,7 +35,7 @@ public class Logger(string moduleName)
         if (e != null)
         {
             Log(e.Message, LoggerLevel.INFO);
-            Log(e.StackTrace!, LoggerLevel.INFO);
+            if (e.StackTrace is { } stack) Log(stack, LoggerLevel.INFO);
         }
     }
 
@@ -41,7 +45,7 @@ public class Logger(string moduleName)
         if (e != null)
         {
             Log(e.Message, LoggerLevel.WARN);
-            Log(e.StackTrace!, LoggerLevel.WARN);
+            if (e.StackTrace is { } stack) Log(stack, LoggerLevel.WARN);
         }
     }
 
@@ -51,7 +55,7 @@ public class Logger(string moduleName)
         if (e != null)
         {
             Log(e.Message, LoggerLevel.ERROR);
-            Log(e.StackTrace!, LoggerLevel.ERROR);
+            if (e.StackTrace is { } stack) Log(stack, LoggerLevel.ERROR);
         }
     }
 
@@ -61,7 +65,7 @@ public class Logger(string moduleName)
         if (e != null)
         {
             Log(e.Message, LoggerLevel.FATAL);
-            Log(e.StackTrace!, LoggerLevel.FATAL);
+            if (e.StackTrace is { } stack) Log(stack, LoggerLevel.FATAL);
         }
     }
 
@@ -71,7 +75,7 @@ public class Logger(string moduleName)
         if (e != null)
         {
             Log(e.Message, LoggerLevel.DEBUG);
-            Log(e.StackTrace!, LoggerLevel.DEBUG);
+            if (e.StackTrace is { } stack) Log(stack, LoggerLevel.DEBUG);
         }
     }
 

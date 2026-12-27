@@ -1,0 +1,75 @@
+<UserControl x:Class="MikuSB.LocalLauncher.Design.OptionPicker"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Background="{StaticResource Pale}" CornerRadius="{StaticResource RadiusMedium}" Padding="15,9,15,9">
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top">
+                <Button DockPanel.Dock="Right" Style="{StaticResource BaseButton}" CommandParameter="pickerBack" Height="32"
+                        Padding="6,0" ToolTip="收起选择器  (Esc)" AutomationProperties.Name="关闭选择器">
+                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Close}" Width="17" Height="17"/>
+                </Button>
+                <TextBlock Text="{Binding PickerTitle}" FontWeight="Bold" FontSize="16" Margin="3,0,14,0"/>
+                <TextBlock Text="{Binding PickerCount}" Style="{StaticResource Caption}"/>
+            </DockPanel>
+            <Grid DockPanel.Dock="Top" Margin="0,7,0,10">
+                <TextBox Style="{StaticResource CommandField}" Height="38" FontFamily="{StaticResource BodyFace}" FontSize="14"
+                         x:Name="Search" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" MaxLength="100"
+                         AutomationProperties.Name="搜索名称或编号"/>
+                <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Search}" Width="18" Height="18" Foreground="{StaticResource Subtle}"
+                         HorizontalAlignment="Left" Margin="12,0,0,0"/>
+                <TextBlock Text="{Binding PickerPrompt}" IsHitTestVisible="False" Foreground="{StaticResource Muted}" Margin="41,0,10,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+            <Grid>
+                <ItemsControl ItemsSource="{Binding FilteredOptions}" x:Name="Options" VirtualizingStackPanel.IsVirtualizing="True"
+                              VirtualizingStackPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+                    <ItemsControl.Template>
+                        <ControlTemplate TargetType="ItemsControl">
+                            <ScrollViewer Style="{StaticResource FloatingScroll}" CanContentScroll="True" Focusable="False"
+                                          x:Name="ListScroll"><ItemsPresenter/></ScrollViewer>
+                        </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource PickerDetailRow}" CommandParameter="{Binding Key}" ToolTip="{Binding Tooltip}"
+                                    Margin="0,0,11,4" Command="{Binding DataContext.Action, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                                <DockPanel>
+                                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Right}" DockPanel.Dock="Right" Width="15" Height="15"
+                                             Foreground="{StaticResource Muted}" Margin="10,0,0,0"/>
+                                    <TextBlock x:Name="ShortDetail" Text="{Binding Detail}" Style="{StaticResource Caption}" DockPanel.Dock="Right" Margin="12,0,0,0" MaxWidth="210"/>
+                                    <TextBlock Text="{Binding Badge}" DockPanel.Dock="Left" Foreground="{StaticResource Ready}"
+                                               FontWeight="SemiBold" FontSize="13"/>
+                                    <StackPanel>
+                                        <TextBlock x:Name="Title" Text="{Binding Title}" FontSize="14" FontWeight="Medium"/>
+                                        <TextBlock Visibility="{Binding Expanded, Converter={StaticResource Show}}" Text="{Binding Detail}"
+                                                   Style="{StaticResource Note}" Margin="{StaticResource DetailRowSpacing}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Button>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Expanded}" Value="True">
+                                    <Setter TargetName="ShortDetail" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="Title" Property="FontWeight" Value="SemiBold"/>
+                                    <Setter TargetName="Title" Property="TextWrapping" Value="Wrap"/>
+                                    <Setter TargetName="Title" Property="TextTrimming" Value="None"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding PickerMessage}" FontSize="14" Foreground="{StaticResource Subtle}" TextWrapping="Wrap"
+                           Margin="24,5" IsHitTestVisible="False" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </Grid>
+        </DockPanel>
+    </Border>
+</UserControl>

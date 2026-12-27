@@ -1,14 +1,16 @@
 {
   "HttpServer": {
-    "BindAddress": "0.0.0.0",
+    "BindAddress": "127.0.0.1",
     "PublicAddress": "127.0.0.1",
     "Port": 21500,
+    "HttpsPort": 31443,
     "EnableLog": true
   },
   "GameServer": {
-    "BindAddress": "0.0.0.0",
+    "BindAddress": "127.0.0.1",
     "PublicAddress": "127.0.0.1",
-    "Port": 21000,
+    "Port": 24130,
+    "AutoPort": true,
     "KcpAliveMs": 45000,
     "DatabaseName": "Miku.db",
     "GameServerId": "MikuSB",
@@ -59,6 +61,7 @@
       "-gclid=CBJQ_setup",
       "-NoSplash"
     ],
-    "SetAllProxy": true
+    "SetAllProxy": true,
+    "UseLocalLoginProxy": true
   }
 }

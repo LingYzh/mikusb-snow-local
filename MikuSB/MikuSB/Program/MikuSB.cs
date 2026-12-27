@@ -22,48 +22,68 @@ public class MikuSB
     private static readonly CancellationTokenSource _cts = new();
     private static int _exitCode = 0;
 
-    public static async Task Main()
+    public static async Task Main(string[] args)
     {
+        Logger.ConsoleEnabled = args is not ["--launcher"];
+        try { await RunAsync(); }
+        catch (Exception ex)
+        {
+            Logger.Fatal("服务端启动或运行失败。", ex);
+            Environment.ExitCode = 1;
+        }
+    }
+
+    private static async Task RunAsync()
+    {
+        using var session = new LocalSession();
+        if (!session.IsOwner)
+        {
+            if (Logger.ConsoleEnabled) Console.WriteLine("本目录已有服务端正在运行。");
+            return;
+        }
         var time = DateTime.Now;
-        IConsole.InitConsole();
+        if (Logger.ConsoleEnabled) IConsole.InitConsole();
         LoaderManager.InitConfig();
         ShowAntiScamWarning();
-        if (await UpdateService.TryStartSelfUpdateAsync())
+        if (Logger.ConsoleEnabled && await UpdateService.TryStartSelfUpdateAsync())
             return;
 
         RegisterExitEvent();
-        await LoaderManager.InitSdkServer();
+        using var sdk = await LoaderManager.InitSdkServer();
+        session.Publish("loading", ConfigManager.Config);
         LoaderManager.InitPacket();
 
-        LoaderManager.InitDatabase();
-        if (!DatabaseHelper.LoadAllData)
-        {
-            var t = Task.Run(() =>
-            {
-                while (!DatabaseHelper.LoadAllData) // wait for all data to be loaded
-                    Thread.Sleep(100);
-            });
-
-            await t.WaitAsync(new CancellationToken());
-
-            Logger.Info(I18NManager.Translate("Server.ServerInfo.LoadedItem", I18NManager.Translate("Word.Database")));
-        }
-
+        await LoaderManager.InitDatabase();
         Logger.Warn(I18NManager.Translate("Server.ServerInfo.WaitForAllDone"));
 
         await LoaderManager.InitResource();
         ResourceManager.IsLoaded = true;
 
+        LoaderManager.InitCommand();
         HandbookGenerator.GenerateAll();
-        var consoleTask = Task.Run(() => LoaderManager.InitCommand(_cts.Token), _cts.Token);
+        var commands = new LocalCommands(session, () => RequestShutdown(0)).RunAsync(_cts.Token);
+        session.Publish("ready", ConfigManager.Config);
 
         var elapsed = DateTime.Now - time;
         Logger.Info(I18NManager.Translate("Server.ServerInfo.ServerStarted",
             Math.Round(elapsed.TotalSeconds, 2).ToString(CultureInfo.InvariantCulture)));
 
-        await consoleTask;
+        try
+        {
+            if (Logger.ConsoleEnabled) await IConsole.ListenConsole(_cts.Token);
+            else await Task.Delay(Timeout.Infinite, _cts.Token);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        finally
+        {
+            _cts.Cancel();
+            await commands;
+        }
 
-        await ProcessExit(Volatile.Read(ref _exitCode));
+        session.Publish("stopping", ConfigManager.Config);
+        try { await sdk.StopAsync(); }
+        catch (Exception ex) { Logger.Warn($"SDK shutdown: {ex.Message}"); }
+        finally { await ProcessExit(Volatile.Read(ref _exitCode)); }
     }
 
     private static void ShowAntiScamWarning()
@@ -93,6 +113,7 @@ public class MikuSB
             RequestShutdown(1);
         };
 
+        if (!Logger.ConsoleEnabled) return;
         Console.CancelKeyPress += (_, eventArgs) =>
         {
             Logger.Info(I18NManager.Translate("Server.ServerInfo.CancelKeyPressed"));
@@ -109,12 +130,14 @@ public class MikuSB
 
     private static async Task ProcessExit(int exitCode)
     {
-        SocketListener.Connections.Values.ToList().ForEach(x => x.Stop(true));
+        SocketConnection[] connections;
+        lock (SocketListener.Connections) connections = [.. SocketListener.Connections.Values];
+        foreach (var connection in connections) connection.Stop(true);
 
         DatabaseHelper.Stop();          // notify stop
         await DatabaseHelper.WaitAsync(); // wait AutoSave thread exit
 
-        DatabaseHelper.SaveDatabase(); // final flush
+        if (!DatabaseHelper.TrySaveDatabase()) exitCode = 1;
 
         Environment.Exit(exitCode);
     }

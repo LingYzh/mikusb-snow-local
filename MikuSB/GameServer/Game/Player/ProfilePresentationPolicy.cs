@@ -45,7 +45,8 @@ public static class ProfilePresentationPolicy
 
         var frameSlot = (int)ProfileShowItemTypeEnum.SHOWITEM_FRAME;
         var currentFrame = ownedItems.FirstOrDefault(x => x.UniqueId == GetSlot(showItems, frameSlot));
-        if (!IsValidFrame(currentFrame))
+        // An existing zero slot records a deliberately empty frame in the portrait selector.
+        if (!IsValidFrame(currentFrame) && (showItems.Count < frameSlot || GetSlot(showItems, frameSlot) != 0))
         {
             var defaultFrame = ownedItems
                 .Where(IsValidFrame)

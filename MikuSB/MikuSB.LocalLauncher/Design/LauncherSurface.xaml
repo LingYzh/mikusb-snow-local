@@ -1,0 +1,272 @@
+<UserControl x:Class="MikuSB.LocalLauncher.Design.LauncherSurface"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:MikuSB.LocalLauncher.Design"
+             xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+             FontFamily="{StaticResource BodyFace}" FontSize="14" Foreground="{StaticResource Ink}"
+             TextOptions.TextFormattingMode="Display" UseLayoutRounding="True" SnapsToDevicePixels="True"
+             ClipToBounds="True" Background="#DDEAFB" x:Name="Surface">
+    <Grid x:Name="CanvasRoot">
+        <Grid.Background>
+            <ImageBrush x:Name="Hero" ImageSource="Ridge.png" Stretch="UniformToFill" AlignmentX="Right" AlignmentY="Top"
+                        RenderOptions.BitmapScalingMode="HighQuality"/>
+        </Grid.Background>
+        <Border x:Name="Veil" Opacity="0" IsHitTestVisible="False">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0.05,0" EndPoint="0.68,0">
+                    <GradientStop Offset="0" Color="#FFF4F9FF"/>
+                    <GradientStop Offset="0.57" Color="#EFF4F9FF"/>
+                    <GradientStop Offset="1" Color="#00F4F9FF"/>
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>
+        <ui:MotionLayer x:Name="Home" Kind="Home" Open="{Binding ShowHome}" IsHitTestVisible="{Binding HomeEnabled}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="75"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="144"/>
+            </Grid.RowDefinitions>
+            <StackPanel Orientation="Horizontal" Margin="33,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Image Source="{StaticResource SummitMark}" Width="32" Height="25"/>
+                <TextBlock Text="本地启动器" Margin="12,0,0,0" FontSize="16" FontWeight="Bold"/>
+                <Button x:Name="LoginHelpButton" Style="{StaticResource BaseButton}" CommandParameter="loginHelp"
+                        Padding="11,7" Margin="17,0,0,0" Background="{StaticResource HelpSurface}"
+                        BorderBrush="{StaticResource BorderLine}" ToolTip="本地登录说明  (F1)" AutomationProperties.Name="本地登录说明"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True" Foreground="{StaticResource GlyphInk}">
+                    <StackPanel Orientation="Horizontal">
+                        <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Info}" Width="17" Height="17"/>
+                        <TextBlock Text="登录说明" Margin="6,0,0,0" FontSize="14" FontWeight="Medium"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <Border HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,22,0"
+                    Background="#AB112B48" CornerRadius="11" Padding="4">
+                <StackPanel Orientation="Horizontal" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button Style="{StaticResource Toolbar}" CommandParameter="console" x:Name="ConsoleButton" Width="91"
+                            ToolTip="MikuSB 控制台  (Ctrl+K)" AutomationProperties.Name="MikuSB 控制台">
+                        <StackPanel Orientation="Horizontal">
+                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Terminal}" Width="20" Height="20"/>
+                            <TextBlock Text="控制台" Margin="6,0,0,0" FontSize="14" FontWeight="SemiBold"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Toolbar}" CommandParameter="logs" x:Name="HistoryButton"
+                            ToolTip="启动记录  (Ctrl+L)" AutomationProperties.Name="启动记录">
+                        <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Log}" Width="19" Height="19"/>
+                    </Button>
+                    <Button Style="{StaticResource Toolbar}" CommandParameter="settings" x:Name="SettingsButton"
+                            ToolTip="启动设置  (Ctrl+,)" AutomationProperties.Name="启动设置">
+                        <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Settings}" Width="19" Height="19"/>
+                    </Button>
+                    <Border Width="1" Height="16" Margin="6,0" Background="#62FFFFFF"/>
+                    <Button Style="{StaticResource Toolbar}" CommandParameter="minimize" ToolTip="最小化" AutomationProperties.Name="最小化">
+                        <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Min}"/>
+                    </Button>
+                    <Button Style="{StaticResource Toolbar}" CommandParameter="maximize" ToolTip="{Binding SizeLabel}" AutomationProperties.Name="{Binding SizeLabel}">
+                        <Control Width="17" Height="17">
+                            <Control.Style>
+                                <Style BasedOn="{StaticResource Glyph}" TargetType="Control">
+                                    <Setter Property="Tag" Value="{StaticResource i.Max}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Maximized}" Value="True">
+                                            <Setter Property="Tag" Value="{StaticResource i.Restore}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Control.Style>
+                        </Control>
+                    </Button>
+                    <Button Style="{StaticResource CloseButton}" CommandParameter="close" ToolTip="关闭启动器，保留正在运行的服务" AutomationProperties.Name="关闭启动器">
+                        <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Close}"/>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <StackPanel Grid.Row="1" Margin="73,0,0,5" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <Image Source="{StaticResource SnowTitle}" Width="346" Stretch="Uniform"
+                       AutomationProperties.Name="尘白禁区" HorizontalAlignment="Left"/>
+                <StackPanel Orientation="Horizontal" Margin="0,13,0,0">
+                    <Path Fill="{StaticResource Ember}" Data="M6 0H13L7 13H0Z M17 0H24L18 13H11Z M28 0H35L29 13H22Z" VerticalAlignment="Center"/>
+                    <TextBlock Margin="13,1,0,0" FontFamily="{StaticResource DisplayFace}" FontWeight="Bold" FontSize="16"
+                               Foreground="{StaticResource Ink}" Text="S   N   O   W   B   R   E   A   K"/>
+                    <Border Width="69" Height="1" Background="#80122641" Margin="13,0,0,0"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="2,30,0,0" TextElement.Foreground="#314E6F">
+                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Offline}" Width="19" Height="19"/>
+                    <TextBlock Text="单机离线" FontWeight="Medium" FontSize="15" Margin="9,0,0,0"/>
+                    <Border Margin="18,0" Background="#67334C6E" Width="1" Height="14"/>
+                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Lock}" Width="18" Height="18"/>
+                    <TextBlock Text="{Binding ModeLabel}" FontSize="15" FontWeight="Medium" Margin="8,0,0,0"
+                               ToolTip="这里显示新角色的默认模式，已有角色沿用存档设置。"/>
+                </StackPanel>
+            </StackPanel>
+            <Border Grid.Row="2" Margin="28,0,28,26" CornerRadius="{StaticResource RadiusLarge}" MaxWidth="1460"
+                    Background="{StaticResource DockSurface}" Effect="{StaticResource DockShadow}" BorderThickness="1" BorderBrush="#F5FFFFFF"/>
+            <Grid Grid.Row="2" Margin="{StaticResource DockInset}" MaxWidth="1417" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.0*"/>
+                    <ColumnDefinition Width="35"/>
+                    <ColumnDefinition Width="1.04*"/>
+                    <ColumnDefinition Width="26"/>
+                    <ColumnDefinition Width="262"/>
+                </Grid.ColumnDefinitions>
+                <Button Style="{StaticResource DockItem}" CommandParameter="settings" ToolTip="{Binding AddressHint}"
+                        AutomationProperties.Name="{Binding ServerHint}" Name="ServerTile">
+                    <DockPanel>
+                        <Border Style="{StaticResource DockGlyph}">
+                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Server}" Foreground="{StaticResource GlyphInk}" Width="25" Height="25"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="本地服务" Style="{StaticResource Label}"/>
+                                <Ellipse Width="7" Height="7" Fill="{Binding ServerColor}" Margin="14,1,6,0"/>
+                                <TextBlock Text="{Binding ServerState}" FontSize="13" FontWeight="SemiBold" Foreground="{Binding ServerColor}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Address}" FontSize="15" FontFamily="{StaticResource DisplayFace}"
+                                       Foreground="{StaticResource Subtle}" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Button>
+                <Border Grid.Column="1" Background="{StaticResource BorderLine}" Width="1" Height="46"/>
+                <Button Grid.Column="2" Style="{StaticResource DockItem}" CommandParameter="routing" Name="RouteTile"
+                        AutomationProperties.Name="{Binding RouteHint}" ToolTip="查看双端连接和端口">
+                    <DockPanel>
+                        <Border Style="{StaticResource DockGlyph}">
+                            <Control Width="27" Height="27" Foreground="{StaticResource GlyphInk}">
+                                <Control.Style>
+                                    <Style BasedOn="{StaticResource Glyph}" TargetType="Control">
+                                        <Setter Property="Tag" Value="{StaticResource i.RouteEmpty}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding RouteReady}" Value="True"><Setter Property="Tag" Value="{StaticResource i.Routing}"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Control.Style>
+                            </Control>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="本地连接" Style="{StaticResource Label}"/>
+                                <Ellipse Width="7" Height="7" Fill="{Binding RouteColor}" Margin="14,1,6,0"/>
+                                <TextBlock Text="{Binding RouteState}" FontSize="13" FontWeight="SemiBold" Foreground="{Binding RouteColor}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding RouteCaption}" Style="{StaticResource Caption}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Button>
+                <Grid x:Name="LaunchGroup" Grid.Column="4" Height="66">
+                    <Border x:Name="LaunchBackdrop" Style="{StaticResource LaunchSurface}"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="1"/>
+                            <ColumnDefinition Width="56"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Style="{StaticResource LaunchSegment}" x:Name="LaunchButton" CommandParameter="{Binding LaunchAction}"
+                                ToolTip="{Binding StartHint}" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="{Binding StartLabel}" TabIndex="0">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Height="21" Width="21" Margin="0,1,12,0" Visibility="{Binding ShowPlay, Converter={StaticResource Show}}">
+                                    <Path Fill="White" Data="{StaticResource i.Launch}"/>
+                                </Viewbox>
+                                <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Lock}" Width="20" Height="20"
+                                         Margin="0,0,9,0" Foreground="White" Visibility="{Binding ShowReopen, Converter={StaticResource Show}}"/>
+                                <Control x:Name="PlayingMark" Style="{StaticResource Glyph}" Tag="{StaticResource i.Check}" Width="22" Height="22"
+                                         Margin="0,0,9,0" Foreground="White" Visibility="{Binding Playing, Converter={StaticResource Show}}"/>
+                                <TextBlock Text="{Binding StartLabel}" FontWeight="Bold" FontSize="21"/>
+                            </StackPanel>
+                        </Button>
+                        <Border Grid.Column="1" Height="27" Background="#60FFFFFF"/>
+                        <Button Grid.Column="2" Style="{StaticResource LaunchSegment}" x:Name="MenuButton" CommandParameter="menu"
+                                ToolTip="更多启动方式" AutomationProperties.Name="更多启动方式" TabIndex="1">
+                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Down}" Width="22" Height="22"/>
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </ui:MotionLayer>
+        <!-- A single focus surface for both launch alternatives and configuration. -->
+        <ui:MotionLayer x:Name="OptionsLayer" Kind="Menu" Open="{Binding ShowMenu}" Background="Transparent"
+                shell:WindowChrome.IsHitTestVisibleInChrome="True" KeyboardNavigation.TabNavigation="Cycle">
+                <Button Style="{StaticResource BaseButton}" CommandParameter="back" Focusable="False"
+                        IsTabStop="False" Cursor="Arrow" AutomationProperties.Name="收起启动选项">
+                    <Button.Template><ControlTemplate TargetType="Button"><Border Background="Transparent"/></ControlTemplate></Button.Template>
+                </Button>
+            <Grid Margin="{StaticResource DockInset}" MaxWidth="1417" VerticalAlignment="Bottom">
+                <Border x:Name="LaunchOptions" Width="262" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,106" Background="White"
+                        CornerRadius="{StaticResource RadiusMedium}" Effect="{StaticResource FloatingShadow}" Padding="8">
+                    <StackPanel>
+                        <Button Style="{StaticResource OptionRow}" CommandParameter="server" Name="OnlyServerButton" AutomationProperties.Name="仅启动服务端">
+                            <StackPanel Orientation="Horizontal">
+                                <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Server}" Foreground="{StaticResource GlyphInk}" Margin="0,0,12,0"/>
+                                <TextBlock Text="仅启动服务端"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource OptionRow}" CommandParameter="client" ToolTip="已有本地服务时直接进入游戏"
+                                ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="仅启动客户端">
+                            <StackPanel Orientation="Horizontal">
+                                <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Monitor}" Foreground="{StaticResource GlyphInk}" Margin="0,0,12,0"/>
+                                <TextBlock Text="仅启动客户端"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </ui:MotionLayer>
+        <ui:MotionLayer x:Name="SheetLayer" Kind="Drawer" Open="{Binding ShowSheet}" KeyboardNavigation.TabNavigation="Cycle"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+            <Button Style="{StaticResource BaseButton}" CommandParameter="back" IsTabStop="False" Focusable="False"
+                    Cursor="Arrow" AutomationProperties.Name="返回主页">
+                <Button.Template><ControlTemplate TargetType="Button"><Border Background="{StaticResource VeilBrush}"/></ControlTemplate></Button.Template>
+            </Button>
+            <Border Width="421" Background="{StaticResource Panel}" HorizontalAlignment="Right" Name="Sheet">
+                <Grid Margin="{StaticResource PanePadding}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,19">
+                        <Button x:Name="BackButton" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Height="35" Width="35"
+                                Padding="0" ToolTip="返回主页  (Esc)" AutomationProperties.Name="返回主页" CommandParameter="back">
+                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Close}" Width="19" Height="19"/>
+                        </Button>
+                        <TextBlock Text="{Binding SheetTitle}" FontSize="23" FontWeight="Bold"/>
+                    </DockPanel>
+                    <ui:MotionLayer Grid.Row="1" Kind="Page" Open="{Binding ShowSettings}">
+                        <ui:SettingsPane x:Name="Settings"/>
+                    </ui:MotionLayer>
+                    <ui:MotionLayer Grid.Row="1" Kind="Page" Open="{Binding ShowLoginHelp}">
+                        <ui:LoginNoticePane x:Name="LoginHelp"/>
+                    </ui:MotionLayer>
+                    <ui:MotionLayer Grid.Row="1" Kind="Page" Open="{Binding ShowLogs}">
+                        <ui:JournalPane x:Name="Journal"/>
+                    </ui:MotionLayer>
+                </Grid>
+            </Border>
+        </ui:MotionLayer>
+        <ui:MotionLayer x:Name="ConsoleLayer" Kind="Console" Open="{Binding ShowConsole}"
+                        KeyboardNavigation.TabNavigation="Cycle" Background="{StaticResource VeilBrush}">
+            <Button Style="{StaticResource BaseButton}" CommandParameter="back" IsTabStop="False" Focusable="False"
+                    Cursor="Arrow" AutomationProperties.Name="返回主页">
+                <Button.Template><ControlTemplate TargetType="Button"><Border Background="Transparent"/></ControlTemplate></Button.Template>
+            </Button>
+            <Border Margin="30" Background="{StaticResource Panel}" CornerRadius="{StaticResource RadiusLarge}"
+                    MaxWidth="1380" Effect="{StaticResource FloatingShadow}" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                <ui:ConsolePane x:Name="Terminal" Margin="26,19,26,18"/>
+            </Border>
+        </ui:MotionLayer>
+        <ui:MotionLayer x:Name="ToastLayer" Kind="Toast" Open="{Binding HasNotice}" HorizontalAlignment="Center"
+                        VerticalAlignment="Bottom" Margin="{Binding NoticeMargin}">
+            <Button Style="{StaticResource BaseButton}" CommandParameter="dismiss"
+                MaxWidth="570" ToolTip="点击收起" AutomationProperties.Name="{Binding Notice}">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border Style="{StaticResource Toast}">
+                        <DockPanel TextElement.Foreground="White">
+                            <Control DockPanel.Dock="Left" Style="{StaticResource Glyph}" Tag="{StaticResource i.Info}" Margin="0,0,11,0" Foreground="White"/>
+                            <Control DockPanel.Dock="Right" Style="{StaticResource Glyph}" Tag="{StaticResource i.Close}" Margin="14,0,0,0" Width="16" Height="16" Foreground="White"/>
+                            <TextBlock Text="{Binding NoticeText}" TextWrapping="Wrap" MaxHeight="80"/>
+                        </DockPanel>
+                    </Border>
+                </ControlTemplate>
+            </Button.Template>
+            </Button>
+        </ui:MotionLayer>
+    </Grid>
+</UserControl>

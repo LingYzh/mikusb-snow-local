@@ -1,4 +1,4 @@
-﻿using Google.Protobuf;
+using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using MikuSB.Enums.Packet;
 using MikuSB.Proto;
@@ -88,42 +88,58 @@ public class SocketConnection
         }
     }
 
+    private static readonly Lazy<Dictionary<string, MessageDescriptor>> Descriptors = new(() =>
+        typeof(CmdIds).Assembly.GetTypes()
+            .Where(t => !t.IsNested && typeof(IMessage).IsAssignableFrom(t))
+            .Select(t => t.GetProperty("Descriptor", BindingFlags.Public | BindingFlags.Static)?.GetValue(null))
+            .OfType<MessageDescriptor>()
+            .ToDictionary(d => d.ClrType.Name, StringComparer.Ordinal));
+
     public void LogPacket(string sendOrRecv, ushort opcode, byte[] payload, PacketFraming framing)
     {
-        if (!ConfigManager.Config.ServerOption.EnableDebug) return;
+        var options = ConfigManager.Config.ServerOption;
+        var save = DebugFile.Length > 0 && options.SavePersonalDebugFile;
+        if (!options.EnableDebug || !options.DebugMessage && !save || IgnoreLog.Contains(opcode)) return;
+        var name = LogMap.GetValueOrDefault(opcode, "UnknownPacket");
+        var output = $"{sendOrRecv}: {name}({opcode})";
+        if (opcode is CmdIds.ReqLogin or CmdIds.RspLogin or CmdIds.ReqReconnect or CmdIds.RspReconnect
+            or CmdIds.ReqAccountInfo or CmdIds.RspAccountInfo
+            or CmdIds.ReqRecord or CmdIds.ReqWordFilter
+            or CmdIds.ReqFriendChat or CmdIds.ReqWorldChat or CmdIds.ReqOnlineChat
+            or CmdIds.NtfFriendChat or CmdIds.NtfWorldChat or CmdIds.NtfOnlineChat)
+        {
+            // Never persist credentials, reconnect tokens or the full login snapshot in packet logs.
+            output += $" ({framing}, {payload.Length} bytes)";
+        }
+        else if (options.DebugDetailMessage && Descriptors.Value.TryGetValue(name, out var descriptor))
+        {
+            try
+            {
+                var packet = descriptor.Parser.ParseFrom(payload);
+                if (packet is ReqCallGS { Api: "Chat_Report" or "Report_UserInform" or "Questionnaire_Finish"
+                    or "LanguageChange" or "do_server_file_check"
+                    or "Record_RTL" or "DownloadMultMediaLog" or "CallmeLogic_RecordLog" or "SurveyLogic_WriteLog"
+                    or "ExtendFightLog" or "ExtendFightDynamicLog" or "GirlRoomLog" or "Online_ClientLog"
+                    or "Online_RecordPartySpectateLog" or "JigsawPuzzle_EnterLog" } report)
+                    output += $" ({framing}, {report.Api})";
+                else
+                    output += $" ({framing})\r\n{JsonFormatter.Default.Format(packet)}";
+            }
+            catch (InvalidProtocolBufferException) { /* A truncated frame still has a useful header. */ }
+        }
+
+        if (options.DebugMessage) Logger.Debug(output);
+        if (!save) return;
         try
         {
-            //Logger.DebugWriteLine($"{sendOrRecv}: {Enum.GetName(typeof(OpCode), opcode)}({opcode})\r\n{Convert.ToHexString(payload)}");
-            if (IgnoreLog.Contains(opcode)) return;
-            if (!ConfigManager.Config.ServerOption.DebugDetailMessage) throw new Exception(); // go to catch block
-            var typ = AppDomain.CurrentDomain.GetAssemblies()
-                .SingleOrDefault(assembly => assembly.GetName().Name == "MikuProto")!.GetTypes()
-                .First(t => t.Name == $"{LogMap[opcode]}"); //get the type using the packet name
-            var descriptor =
-                typ.GetProperty("Descriptor", BindingFlags.Public | BindingFlags.Static)?.GetValue(
-                    null, null) as MessageDescriptor; // get the static property Descriptor
-            var packet = descriptor?.Parser.ParseFrom(payload);
-            var formatter = JsonFormatter.Default;
-            var asJson = formatter.Format(packet);
-            var output = $"{sendOrRecv}: {LogMap[opcode]}({opcode}) ({framing})\r\n{asJson}";
-            if (ConfigManager.Config.ServerOption.DebugMessage)
-                Logger.Debug(output);
-            if (DebugFile == "" || !ConfigManager.Config.ServerOption.SavePersonalDebugFile) return;
-            var sw = GetWriter();
-            sw.WriteLine($"[{DateTime.Now:HH:mm:ss}] [GameServer] [DEBUG] " + output);
-            sw.Flush();
+            var writer = GetWriter();
+            writer.WriteLine($"[{DateTime.Now:HH:mm:ss}] [GameServer] [DEBUG] " + output);
+            writer.Flush();
         }
-        catch
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
-            var output = $"{sendOrRecv}: {LogMap.GetValueOrDefault(opcode, "UnknownPacket")}({opcode})";
-            if (ConfigManager.Config.ServerOption.DebugMessage)
-                Logger.Debug(output);
-            if (DebugFile != "" && ConfigManager.Config.ServerOption.SavePersonalDebugFile)
-            {
-                var sw = GetWriter();
-                sw.WriteLine($"[{DateTime.Now:HH:mm:ss}] [GameServer] [DEBUG] " + output);
-                sw.Flush();
-            }
+            DebugFile = "";
+            Logger.Warn($"Packet file logging disabled ({e.GetType().Name}).");
         }
     }
 

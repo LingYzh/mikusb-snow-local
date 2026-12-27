@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地启动器 · WPF 组件与状态</title>
+<style>
+:root{font-family:'Microsoft YaHei UI','Segoe UI',sans-serif;color:#122640;background:#edf3fa;line-height:1.6}
+*{box-sizing:border-box} body{margin:0 auto;max-width:1180px;padding:30px clamp(15px,4vw,46px) 60px}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3vw,31px);letter-spacing:-.6px}
+header span{font:600 13px Bahnschrift,sans-serif;letter-spacing:3px;color:#486481}
+header p,p{color:#536780;font-size:14px}header p{margin:7px 0 20px}
+nav{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px}
+button{cursor:pointer;border:1px solid #cad9e9;border-radius:9px;font:inherit;font-size:14px;padding:8px 14px;background:#fff;color:#274568}
+button:hover{border-color:#1968bc}button[aria-pressed=true]{color:white;background:#122640;border-color:#122640}
+button:focus-visible{outline:3px solid #1968bc;outline-offset:2px}
+figure{margin:0}#shot{display:block;width:100%;height:auto;max-height:77vh;max-width:100%;object-fit:contain;object-position:center;filter:drop-shadow(0 6px 12px #15345219)}
+figcaption{margin:14px 0 24px;color:#435d77;font-size:14px}
+section{border-top:1px solid #cfdaea;padding:22px 0}h2{font-size:19px;margin:0 0 14px}
+.swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px}
+.swatches span{display:flex;gap:10px;align-items:center;font:14px/1.5 Bahnschrift,'Microsoft YaHei UI',sans-serif}
+.swatches i{display:inline-block;width:36px;height:36px;background:var(--tone);border:1px solid #21324a10;border-radius:9px}
+dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:18px}
+dt{font-weight:bold;margin-bottom:5px}dd{margin:0;color:#536780;font-size:14px}code{font-size:13px;overflow-wrap:anywhere}a{color:#1968bc}
+</style>
+<header><span>SNOWBREAK&nbsp; / &nbsp;DESIGN</span><h1>本地启动器 · 组件与状态</h1>
+<p>预览由正式界面的 WPF 控件直接渲染，使用示例数据。切换画面可以核对尺寸和状态，页面不会操作本机服务。</p></header>
+<nav aria-label="切换预览"></nav>
+<figure><img id="shot" alt="" src="home.jpg"><figcaption aria-live="polite"></figcaption></figure>
+<section><h2>色彩与文字</h2><div class="swatches"></div>
+<p style="margin-top:17px">中文使用微软雅黑 UI，端口和时间使用 Bahnschrift。控件字号 13–15，主操作 21，侧栏标题 23。圆角按 8、12、18 分级，键盘焦点描边宽 2。</p></section>
+<section><h2>原生组件</h2><dl>
+<div><dt>启动与单端菜单</dt><dd>主按钮和下拉箭头分别响应。按 F5 启动游戏，菜单保留仅开服和仅启动客户端。服务启动中避免重复执行。</dd></div>
+<div><dt>内置控制台</dt><dd>Ctrl+K 打开控制台。点右侧分类打开参数表单，按名称筛选玩家、角色或物品。多个关键词用空格隔开，例如「情报 3-2-2-1」。物品编号可用斜线、逗号或短横线分隔。手动输入时，Tab 补全，↑ ↓ 回看历史，Enter 发送。切换到运行日志可查看最近的服务输出，清屏只影响当前显示。删除账号或停服时需要再次确认。</dd></div>
+<div><dt>本地登录说明</dt><dd>点首页左上角的“登录说明”或按 F1，可离线查看本地账号提示和首次协议页的错误说明。只读侧栏沿用既有字体、信息色、间距和浮动滚动条，按 Esc 返回。</dd></div>
+<div><dt>VPN / TUN 登录回环</dt><dd>独立开关仅作用于这套游戏进程。服务运行后，点“检测回环”检查本机代理能否连到本次登录端口。</dd></div>
+<div><dt>浮动滚动条</dt><dd>设置与记录侧栏使用同一个滚动组件。滑块平时宽 3，移入或拖动时宽 5，抓取区域始终宽 14。滚动结束后淡出，列表和卡片宽度保持不变。设置预览展示滚动时的样式。</dd></div>
+<div><dt>布局与过渡</dt><dd>侧栏从右侧进入，控制台从下方轻移，菜单与启动键右侧对齐。主要面板进入 210 毫秒，工具与菜单 140 毫秒，收起 130 毫秒。切换表单时左侧输入区保持原位。Windows 关闭动画时直接显示目标界面。</dd></div>
+<div><dt>状态与设置</dt><dd>文字配合状态色。点服务端或本地连接进入对应设置，Ctrl+, 打开侧栏，Esc 关闭。端口编辑不会改变运行中的连接。</dd></div>
+<div><dt>记录与反馈</dt><dd>Ctrl+L 打开记录，支持复制和定位日志文件。短提示在主按钮上方显示，重要故障保留在记录中。</dd></div>
+<div><dt>自适应布局</dt><dd>基准为 1088 × 644。保持插画比例，以右侧主体为裁切锚点。窄窗口加强标题衬底，小屏同步缩放控件。</dd></div>
+</dl></section>
+<p>设计来源可查看 <a href="../Prototype.md">原型</a>、<a href="../../MikuSB.LocalLauncher/Design/Tokens.xaml">样式变量</a>、<a href="../../MikuSB.LocalLauncher/Design/Controls.xaml">WPF 组件库</a> 与 <a href="../Acceptance.md">验收记录</a>。</p>
+<script>
+const scenes=[
+ ['home','首页','服务端等待启动。点击主操作后，客户端自动读取本次实际端口。'],
+ ['login-help','登录说明','F1 打开只读侧栏，在离线状态下也能查阅说明。'],
+ ['login-help-small','窄屏登录说明','830 × 500 下，说明正文与个人选择提示可完整阅读。'],
+ ['console','控制台','指令回显、输入框和七个常用入口。'],
+ ['tools-reward','本地领奖','查看所选在线玩家的两份体力补给和六项基地任务。状态与玩家均为示例。'],
+ ['tools-meal','体力补给','按北京时间和本地领取记录判断。选好午餐或晚餐后手动执行。'],
+ ['tools-house','基地领奖','窄屏下按活动名称选择一项。只领取已完成的任务。'],
+ ['tools-solo','单机玩法','九个入口共用一张表单。先选玩家和项目，再确认当前进度。'],
+ ['tools-solo-list','按进度选择','名称下方展示条件、进度与费用，长说明自动换行。示例数字只用于排版。'],
+ ['tools-solo-small','窄屏项目','最小窗口仍可搜索、滚动并查看完整条件。'],
+ ['tools-solo-confirm','确认消耗','再次核对目标玩家和扣除金额。可随时取消。'],
+ ['tools-stats','本机诊断','调试菜单内查看本次运行的统计与资源检查。面板沿用控制台的选择、间距与字体。示例数字只用于排版。'],
+ ['tools-stats-small','窄屏诊断','830 × 500 小窗口下仍可选取检查项目、预览命令与执行。'],
+ ['tools-role','角色表单','玩家与角色按名称选择，数值可直接编辑或用按钮调整。'],
+ ['tools-items','物品选择','按名称、小队及四段编号组合搜索，完整编号精确匹配。'],
+ ['tools-account','账号表单','填写账号与 UID，删除动作另行确认。'],
+ ['tools-picker','角色选择','输入 #GUID 精确选角色，输入 @UID 精确选账号。按回车选中首个结果。辅助功能可读取名称、编号和在线状态。'],
+ ['console-log','运行日志','服务端日志与指令结果分开阅读。'],
+ ['readonly','跨权限同步','仍显示后台服务的实际端口，只有主动点击「以管理员重开」才会请求授权。'],
+ ['readonly-small','只读小窗','830 × 500 下保持状态和重开入口可见。'],
+ ['console-readonly','只读控制台','可查看日志，指令发送与停止操作保持禁用。'],
+ ['sync','同步中','等待服务确认状态期间，不会启动第二份服务。'],
+ ['console-offline','离线控制台','服务尚未启动，也能先准备指令。'],
+ ['console-confirm','停服确认','小窗口中确认或取消操作，保留输出内容。'],
+ ['menu','单端菜单','分隔按钮展开两种独立启动方式。'],
+ ['settings','启动设置','首选端口、自动避让、VPN / TUN 登录回环和目录快捷入口。'],
+ ['settings-bottom','设置页末尾','查看版本和游戏内单机玩法入口。历期 DLC 和历期招募都能从大厅打开。'],
+ ['logs','启动记录','按时间倒序排列，显示避让原因与实际端口。'],
+ ['starting','加载中','等待服务或游戏就绪时，按钮改为蓝色并显示当前进度。'],
+ ['playing','游戏运行中','游戏启动后显示绿色勾号，防止重复启动。右侧菜单仍能独立打开。'],
+ ['playing-small','小窗运行中','830 × 500 下保留完整状态和菜单。'],
+ ['warning','端口切换','保留首选值，在操作区展示这次实际使用的端口。'],
+ ['small','小窗口','830 × 500，本地连接处于自动模式。'],
+ ['wide','宽屏','1440 × 810，服务端运行中。'],
+ ['narrow','竖向窗口','830 × 895，主视觉保持比例。']
+]
+const shot=document.querySelector('img'), legend=document.querySelector('figcaption'), nav=document.querySelector('nav')
+for(const [id,label,text] of scenes){
+ const b=document.createElement('button')
+ b.textContent=label
+ b.onclick=()=>{for(const s of nav.children)s.setAttribute('aria-pressed',String(s===b));shot.src=id+'.jpg';shot.alt=label;legend.textContent=text}
+ nav.append(b)
+}
+nav.firstChild.click()
+for(const [token,name] of [['#12273F','控制台'],['#122640','文字'],['#536780','辅助'],['#FF6035','强调'],['#1968BC','选择'],['#087957','就绪'],['#A75205','提示'],['#B83B23','错误']]){
+ const c=document.createElement('span')
+ c.innerHTML='<i style="--tone:'+token+'"></i>'+name+'<br>'+token
+ document.querySelector('.swatches').append(c)
+}
+</script>
+</html>

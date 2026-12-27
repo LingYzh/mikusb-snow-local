@@ -54,6 +54,8 @@ public class CommandGiveAll : ICommands
         if (!await arg.CheckOnlineTarget()) return;
         if (await arg.GetOption('p') is not int particular) return;
         if (await arg.GetOption('l') is not int level) return;
+        if (await arg.GetOption('t') is not int templateLevel) return;
+        level = Math.Clamp(level, 1, 16);
 
         var detail = arg.GetInt(0);
         var player = arg.Target!.Player!;
@@ -70,7 +72,7 @@ public class CommandGiveAll : ICommands
         }
         else
         {
-            var supportCard = await player.InventoryManager!.AddSupportCardItem((uint)detail, (uint)particular, 1, (uint)level, false);
+            var supportCard = await player.InventoryManager!.AddSupportCardItem((uint)detail, (uint)particular, (uint)templateLevel, (uint)level, false);
             if (supportCard == null)
             {
                 await arg.SendMsg(I18NManager.Translate("Game.Command.GiveAll.NotFound", I18NManager.Translate("Word.SupportCard")));
@@ -105,7 +107,7 @@ public class CommandGiveAll : ICommands
         }
         else
         {
-            var weaponSkin = await player.InventoryManager!.AddWeaponSkinItem(ItemTypeEnum.TYPE_WEAPON, (uint)detail, (uint)particular, 1, false);
+            var weaponSkin = await player.InventoryManager!.AddWeaponSkinItem(ItemTypeEnum.TYPE_WEAPON_SKIN, (uint)detail, (uint)particular, 1, false);
             if (weaponSkin == null)
             {
                 await arg.SendMsg(I18NManager.Translate("Game.Command.GiveAll.NotFound", I18NManager.Translate("Word.WeaponSkin")));

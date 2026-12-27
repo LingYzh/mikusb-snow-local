@@ -1,14 +1,10 @@
-﻿namespace MikuSB.GameServer.Server.CallGS.Handlers.Role;
+﻿using MikuSB.GameServer.Server.CallGS.Handlers.Chapter;
 
-// Response:{tbRet:{nSeed:random_number}}
+namespace MikuSB.GameServer.Server.CallGS.Handlers.Role;
+
 [CallGSApi("Role_EnterLevel")]
-public class Role_EnterLevel : ICallGSHandler
+public sealed class Role_EnterLevel : ICallGSHandler
 {
-    private static readonly Random _random = new Random();
-
-    public async Task Handle(Connection connection, string param, ushort seqNo)
-    {
-        string rsp = $"{{\"tbRet\":{{\"nSeed\":{_random.Next(1, 1000000000)}}}}}";
-        await CallGSRouter.SendScript(connection, "Role_EnterLevel", rsp);
-    }
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        StageAttempt.Enter(connection, "Role_EnterLevel", param);
 }

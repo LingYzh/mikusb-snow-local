@@ -39,7 +39,9 @@ public class CommandArg
 
     public async ValueTask<int?> GetOption(char pre, string def = "1")
     {
-        var opStr = Args.FirstOrDefault(x => x[0] == pre)?[1..] ?? def;
+        // The help text uses -p2. Preserve the original p2 syntax as well.
+        var option = Args.FirstOrDefault(x => x.StartsWith(pre) || (x.Length > 1 && x[0] == '-' && x[1] == pre));
+        var opStr = option == null ? def : option[(option[0] == '-' ? 2 : 1)..];
         if (!int.TryParse(opStr, out var op))
         {
             await SendMsg(I18NManager.Translate("Game.Command.Notice.InvalidArguments"));

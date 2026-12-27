@@ -17,7 +17,8 @@ public class CommandAccount : ICommands
             return;
 
         var email = arg.Args[0].Trim();
-        if (!int.TryParse(arg.Args[1], out var uid) || uid <= 0)
+        var uid = 0;
+        if (arg.Args[1] != "auto" && (!int.TryParse(arg.Args[1], out uid) || uid <= 0))
         {
             await arg.SendMsg(I18NManager.Translate("Game.Command.Notice.InvalidArguments"));
             return;

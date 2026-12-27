@@ -1,3 +1,4 @@
+using MikuSB.GameServer.Game.Exploration;
 using MikuSB.Data;
 using MikuSB.Database.Player;
 using System.Text.Json;
@@ -11,7 +12,7 @@ public class VirCaptureTower_EnterLevel : ICallGSHandler
     private const uint LaunchPassGroupId = 22;
     private const uint VirCaptureGroupId = 128;
     private const uint VirCaptureLevelSid = 3;
-    private static readonly Random Random = new();
+
 
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
@@ -35,7 +36,8 @@ public class VirCaptureTower_EnterLevel : ICallGSHandler
             return;
         }
 
-        await CallGSRouter.SendScript(connection, "VirCaptureTower_EnterLevel", $"{{\"nSeed\":{Random.Next(1, 1_000_000_000)}}}");
+        var rsp = new Expedition(player).Begin(202, new ExploreRun { Level = (uint)req.LevelId, Team = (uint)req.TeamId });
+        await CallGSRouter.SendScript(connection, "VirCaptureTower_EnterLevel", rsp.ToJsonString());
     }
 
     private static bool CheckConditions(PlayerGameData data, IReadOnlyDictionary<int, uint> conditions)

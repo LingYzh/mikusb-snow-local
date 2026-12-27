@@ -15,12 +15,14 @@ namespace MikuSB.SdkServer;
 
 public static class SdkServer
 {
-    public static void Start(string[] args)
+    public static async Task<IHost> Start(string[] args)
     {
+        using var bindings = new SdkBindings(ConfigManager.Config);
         var builder = Host.CreateDefaultBuilder(args)
             .ConfigureWebHostDefaults(webBuilder =>
             {
                 webBuilder
+                    .UseSockets(options => options.CreateBoundListenSocket = bindings.Take)
                     .UseStartup<Startup>()
                     .ConfigureLogging((_, logging) => { logging.ClearProviders(); })
                     .ConfigureKestrel(serverOptions =>
@@ -28,53 +30,29 @@ public static class SdkServer
                         // Pre-warm cert before first TLS handshake
                         _ = Utils.CertHelper.GetOrCreate(null);
 
-                        var bindAddr = System.Net.IPAddress.Parse(ConfigManager.Config.HttpServer.BindAddress);
-                        var httpPort = ConfigManager.Config.HttpServer.Port;
-                        serverOptions.Listen(bindAddr, httpPort);
+                        serverOptions.Listen(bindings.Address, bindings.Http);
 
-                        foreach (var port in GetHttpsListenPorts())
+                        serverOptions.Listen(bindings.Address, bindings.Https, o =>
                         {
-                            if (port == httpPort)
-                                continue;
-                            if (!CanBindHttps(port))
-                                continue;
-                            serverOptions.Listen(bindAddr, port, o =>
+                            o.UseHttps(https =>
                             {
-                                o.UseHttps(https =>
-                                {
-                                    https.ServerCertificateSelector = (_, sni) =>
-                                        Utils.CertHelper.GetOrCreate(sni);
-                                });
+                                https.ServerCertificateSelector = (_, sni) =>
+                                    Utils.CertHelper.GetOrCreate(sni);
                             });
-                        }
+                        });
                     });
             });
 
         var host = builder.Build();
-        host.RunAsync();
-    }
-
-    private static IEnumerable<int> GetHttpsListenPorts()
-    {
-        foreach (var port in new[] { 11443, 13443, 18443, 19443, 31443 })
-            yield return port;
-
-        if (CanBindHttps(443))
-            yield return 443;
-    }
-
-    private static bool CanBindHttps(int port)
-    {
         try
         {
-            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, port);
-            listener.Start();
-            listener.Stop();
-            return true;
+            await host.StartAsync();
+            return host;
         }
         catch
         {
-            return false;
+            host.Dispose();
+            throw;
         }
     }
 }
@@ -95,6 +73,7 @@ public class Startup
     {
         if (env.IsDevelopment()) app.UseDeveloperExceptionPage();
 
+        app.Use(LocalNotice.Serve);
         app.UseRouting();
         app.UseCors("AllowAll");
         app.UseAuthorization();

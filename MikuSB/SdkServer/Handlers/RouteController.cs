@@ -149,8 +149,8 @@ public class RouteController : ControllerBase
                 platformUserAgreement = "https://www.amazingseasun.com/user.html?lang=zh-Hant&gamecode=200001086",
                 accountPublicKey = "",
                 payChannel = (string[]?)null,
-                registerPrivacyUrl = "https://xgsdk.xoyo.games:13443/seasun/privacy-agreement/200001086/register/privacy.html?language=zh-Hant",
-                loginPrivacyUrl = "https://xgsdk.xoyo.games:13443/seasun/privacy-agreement/111111680/login/privacy.html?language=zh-Hant"
+                registerPrivacyUrl = $"https://xgsdk.xoyo.games:{Config.HttpServer.HttpsPort}/seasun/privacy-agreement/200001086/register/privacy.html?language=zh-Hant",
+                loginPrivacyUrl = $"https://xgsdk.xoyo.games:{Config.HttpServer.HttpsPort}/seasun/privacy-agreement/111111680/login/privacy.html?language=zh-Hant"
             },
             msg = "操作成功"
         };

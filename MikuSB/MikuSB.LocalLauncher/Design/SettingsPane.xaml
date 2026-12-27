@@ -1,0 +1,87 @@
+<UserControl x:Class="MikuSB.LocalLauncher.Design.SettingsPane"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <TextBlock Text="{Binding SettingsMessage}" Foreground="{StaticResource Danger}" TextWrapping="Wrap" Margin="0,0,0,7">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                        <Style.Triggers>
+                            <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="1.35*"/></Grid.ColumnDefinitions>
+                <Button Style="{StaticResource Quiet}" Height="44" CommandParameter="defaults" Content="恢复默认端口"/>
+                <Button Grid.Column="2" Style="{StaticResource Solid}" CommandParameter="save" Name="SaveButton" Content="保存设置"/>
+            </Grid>
+        </StackPanel>
+        <ScrollViewer x:Name="Scroll" Style="{StaticResource FloatingScroll}" Margin="0,0,-15,0">
+            <StackPanel Margin="0,0,15,0">
+                <Border Style="{StaticResource Pane}" Padding="17,12">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBox Style="{StaticResource PortField}" DockPanel.Dock="Right" Name="PortInput" MaxLength="5" InputMethod.IsInputMethodEnabled="False"
+                                     Text="{Binding PreferredPort, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="首选游戏端口"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="首选游戏端口" Style="{StaticResource Label}"/>
+                                <TextBlock Text="{Binding PortHelp}" Style="{StaticResource Note}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Style="{StaticResource Rule}" Margin="0,10"/>
+                        <DockPanel>
+                            <CheckBox Style="{StaticResource Switch}" Name="AutoSwitch" DockPanel.Dock="Right" AutomationProperties.Name="自动切换游戏端口"
+                                      IsChecked="{Binding AutoPort, Mode=TwoWay}"/>
+                            <TextBlock Text="自动切换游戏端口" FontWeight="SemiBold"/>
+                        </DockPanel>
+                        <TextBlock Text="{Binding AutoHelp}" Style="{StaticResource Note}" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Pane}" Padding="17,12" Margin="0,10,0,0">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button Style="{StaticResource Quiet}" DockPanel.Dock="Right" Height="33" Padding="12,2" CommandParameter="prepare"
+                                    Content="{Binding ConfigureLabel}" Name="PrepareButton"/>
+                            <TextBlock Text="本地连接" Style="{StaticResource Label}"/>
+                            <TextBlock Text="{Binding RouteState}" Foreground="{Binding RouteColor}" FontSize="13" Margin="9,0,0,0"/>
+                        </DockPanel>
+                        <UniformGrid Columns="2" Rows="2" Margin="0,7,0,3">
+                            <TextBlock Style="{StaticResource Note}" Text="{Binding GameDetail}"/>
+                            <TextBlock Style="{StaticResource Note}" Text="{Binding LoginDetail}"/>
+                            <TextBlock Style="{StaticResource Note}" Text="{Binding HttpDetail}"/>
+                            <TextBlock Style="{StaticResource Note}" Text="{Binding ProxyDetail}"/>
+                        </UniformGrid>
+                        <Border Style="{StaticResource Rule}" Margin="0,9,0,10"/>
+                        <DockPanel>
+                            <CheckBox Style="{StaticResource Switch}" Name="LoopbackSwitch" DockPanel.Dock="Right"
+                                      IsEnabled="{Binding CanSetLoopback}" IsChecked="{Binding LoginLoopback, Mode=TwoWay}"
+                                      AutomationProperties.Name="VPN / TUN 登录回环" ToolTip="{Binding LoopbackHelp}"/>
+                            <TextBlock Text="VPN / TUN 登录回环" FontWeight="SemiBold"/>
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Note}" Text="{Binding LoopbackHelp}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
+                <UniformGrid Rows="1" Columns="2" Margin="0,11,0,0">
+                    <Button Style="{StaticResource Quiet}" CommandParameter="folder" Height="43" Margin="0,0,5,0" ToolTip="{Binding RootPath}" AutomationProperties.Name="打开本地目录">
+                        <StackPanel Orientation="Horizontal">
+                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Folder}" Margin="0,0,9,0" Width="18" Height="18"/>
+                            <TextBlock Text="本地目录"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Quiet}" CommandParameter="saves" Height="43" Margin="5,0,0,0" ToolTip="{Binding SavePath}" AutomationProperties.Name="打开存档目录">
+                        <StackPanel Orientation="Horizontal">
+                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Save}" Margin="0,0,9,0" Width="18" Height="18"/>
+                            <TextBlock Text="存档目录"/>
+                        </StackPanel>
+                    </Button>
+                </UniformGrid>
+                <TextBlock Style="{StaticResource Note}" Margin="3,10,0,0" Text="关闭启动器或游戏后，已启动的本地服务会继续运行。"/>
+                <Button Style="{StaticResource BaseButton}" HorizontalAlignment="Left" FontSize="13" Foreground="{StaticResource Blue}"
+                        Padding="4,7" CommandParameter="about" Content="查看版本与卡池说明"/>
+                <TextBlock Style="{StaticResource Note}" Margin="4,2,0,10" Text="{Binding About}"
+                           Visibility="{Binding ShowAbout, Converter={StaticResource Show}}"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

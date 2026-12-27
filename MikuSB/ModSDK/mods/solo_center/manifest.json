@@ -1,0 +1,13 @@
+{
+  "id": "snow.center",
+  "name": "单机中心",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "capabilities": [
+    "ui.menu",
+    "ui.catalog",
+    "game.catalog",
+    "game.navigation"
+  ]
+}

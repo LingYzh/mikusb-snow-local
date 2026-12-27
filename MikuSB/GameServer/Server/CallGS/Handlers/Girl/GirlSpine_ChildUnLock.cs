@@ -1,176 +1,80 @@
-using MikuSB.Data;
-using MikuSB.Database;
-using MikuSB.Database.Player;
-using MikuSB.Proto;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using MikuSB.Data;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Reward;
+using MikuSB.Proto;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Girl;
 
-// Spine node encoding: (MastIdx << 8) | SubIdx stored as uint in CharacterInfo.Spines
-// GetStrAttribute(Gid=30, Sid=Detail) stores JSON: { "<Particular>": { "ns": <MastIdx>, "tbn": [0,0], "tbr": [] } }
 [CallGSApi("GirlSpine_ChildUnLock")]
-public class GirlSpine_ChildUnLock : ICallGSHandler
+[CallGSApi("GirlSpine_ChildNodeReset")]
+[CallGSApi("GirlSpine_MasterUnlock")]
+internal class GirlSpine_ChildUnLock : OfflineActionHandler
 {
-    private const uint SpineStrAttrGid = 30;
-
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    internal override async Task<(JsonNode Payload, NtfSyncPlayer? Sync)> Execute(
+        PlayerInstance player, string api, JsonNode? args)
     {
-        var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<ChildUnLockParam>(param);
-        if (req == null || req.CardId == 0 || req.Info == null || req.Materials == null)
-        {
-            await CallGSRouter.SendScript(connection, "GirlSpine_ChildUnLock", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
-
-        var card = player.CharacterManager.GetCharacterByGUID((uint)req.CardId);
-        if (card == null)
-        {
-            await CallGSRouter.SendScript(connection, "GirlSpine_ChildUnLock", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
-
-        var mastIdx = req.Info.Indx;
-        var subIdx = req.Info.InSubIdx;
-        if (mastIdx <= 0 || subIdx <= 0)
-        {
-            await CallGSRouter.SendScript(connection, "GirlSpine_ChildUnLock", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
-
-        // Spines[MastIdx-1] is a bitmask; bit (SubIdx-1) = 1 means that sub-node is unlocked.
-        // GetSpine(MastIdx, SubIdx) checks (Spines[MastIdx-1] & (1 << (SubIdx-1))) != 0
-        int spineListIdx = mastIdx - 1;
-        uint spineBit = 1u << (subIdx - 1);
-
-        while (card.Spines.Count <= spineListIdx)
-            card.Spines.Add(0);
-
-        if ((card.Spines[spineListIdx] & spineBit) != 0)
-        {
-            await CallGSRouter.SendScript(connection, "GirlSpine_ChildUnLock", "{\"sErr\":\"tip.girlcard_alread_break\"}");
-            return;
-        }
-
-        // Consume materials
-        var requestedMaterials = new Dictionary<ulong, uint>();
-        foreach (var row in req.Materials)
-        {
-            if (row == null || row.Count < 5) continue;
-            var genre = (uint)Math.Max(0, row[0]);
-            var detail = (uint)Math.Max(0, row[1]);
-            var particular = (uint)Math.Max(0, row[2]);
-            var level = (uint)Math.Max(0, row[3]);
-            var count = (uint)Math.Max(0, row[4]);
-            if (genre == 0 || detail == 0 || particular == 0 || level == 0 || count == 0) continue;
-            var tid = GameResourceTemplateId.FromGdpl(genre, detail, particular, level);
-            requestedMaterials[tid] = requestedMaterials.GetValueOrDefault(tid) + count;
-        }
-
-        var syncItems = new List<Item>();
-        foreach (var (tid, count) in requestedMaterials)
-        {
-            var item = player.InventoryManager.InventoryData.Items.Values.FirstOrDefault(x => x.TemplateId == tid);
-            if (item == null || item.ItemCount < count)
-            {
-                await CallGSRouter.SendScript(connection, "GirlSpine_ChildUnLock", "{\"sErr\":\"tip.not_material\"}");
-                return;
-            }
-        }
-
-        foreach (var (tid, count) in requestedMaterials)
-        {
-            var item = player.InventoryManager.InventoryData.Items.Values.First(x => x.TemplateId == tid);
-            item.ItemCount -= count;
-            var proto = item.ToProto();
-            if (item.ItemCount == 0)
-            {
-                player.InventoryManager.InventoryData.Items.Remove(item.UniqueId);
-                proto.Count = 0;
-            }
-            syncItems.Add(proto);
-        }
-
-        // Unlock the spine node by setting the corresponding bit
-        card.Spines[spineListIdx] |= spineBit;
-        syncItems.Add(card.ToProto());
-
-        // Extract Detail and Particular from TemplateId for StrAttr
-        var cardDetail = (uint)((card.TemplateId >> 16) & 0xFFFF);
-        var cardParticular = (uint)((card.TemplateId >> 32) & 0xFFFF);
-
-        // Build and persist StrAttr JSON: { "<particular>": { "ns": mastIdx, "tbn": [0,0], "tbr": [] } }
-        UpdateSpineStrAttr(player.Data, cardDetail, cardParticular, mastIdx);
-
-        DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
-        DatabaseHelper.SaveDatabaseType(player.CharacterManager.CharacterData);
-        DatabaseHelper.SaveDatabaseType(player.Data);
-
-        // Send NtfSetStrAttr so client's GetStrAttribute(30, Detail) returns fresh data
-        var strAttrData = GetSpineStrAttrJson(player.Data, cardDetail);
-        var ntfStrAttr = new NtfSetStrAttr { Gid = SpineStrAttrGid, Sid = cardDetail, Val = strAttrData };
-        await connection.Player!.SendPacket(CmdIds.NtfSetStrAttr, ntfStrAttr);
-
-        var sync = new NtfSyncPlayer();
-        sync.Items.AddRange(syncItems);
-
-        var rsp = $"{{\"tb\":{{\"D\":{cardDetail},\"pId\":{req.CardId},\"MastIdx\":{mastIdx},\"SubIdx\":{subIdx}}}}}";
-        await CallGSRouter.SendScript(connection, "GirlSpine_ChildUnLock", rsp, sync);
-    }
-
-    private static void UpdateSpineStrAttr(PlayerGameData data, uint detail, uint particular, int mastIdx)
-    {
-        var existing = data.StrAttrs.FirstOrDefault(x => x.Gid == SpineStrAttrGid && x.Sid == detail);
-        if (existing == null)
-        {
-            existing = new PlayerStrAttr { Gid = SpineStrAttrGid, Sid = detail, Val = "{}" };
-            data.StrAttrs.Add(existing);
-        }
-
-        var root = JsonSerializer.Deserialize<Dictionary<string, SpineStrData>>(existing.Val)
-                   ?? new Dictionary<string, SpineStrData>();
+        var id = Value(args, "pId");
+        if (id == 0 || player.CharacterManager.GetCharacterByGUID(id) is not { Count: > 0, Expiration: 0 } card)
+            return (Error(), null);
+        var detail = (uint)(card.TemplateId >> 16 & 0xffff);
+        var particular = (uint)(card.TemplateId >> 32 & 0xffff);
+        var tpl = GameData.CardData.Values.FirstOrDefault(t => t.Detail == detail && t.Particular == particular);
+        if (tpl == null || !GameData.SpineData.TryGetValue(tpl.SpineId, out var spine) ||
+            SpineStrData.Read(player, detail) is not { } records)
+            return (Error(), null);
 
         var key = particular.ToString();
-        if (!root.TryGetValue(key, out var entry))
-            entry = new SpineStrData();
+        var state = records.GetValueOrDefault(key) ?? new SpineStrData();
+        if (state.Tbn == null || state.Tbn.Any(x => x < 0) || state.Ns is < 0 or > 6)
+            return (Error(), null);
+        while (state.Tbn.Count < 2) state.Tbn.Add(0);
 
-        entry.Ns = mastIdx;
-        root[key] = entry;
-
-        existing.Val = JsonSerializer.Serialize(root);
+        var sync = new NtfSyncPlayer();
+        using var receipt = new CardProgressReceipt(player, card);
+        var operation = new SpineProgression(card, spine, state);
+        JsonObject result;
+        if (api == "GirlSpine_ChildNodeReset")
+        {
+            if (!operation.TryReset(out var credits)) return (Error(), null);
+            result = new JsonObject { ["D"] = detail, ["tbItem"] = RewardGrant.ToAwardArray(credits) };
+        }
+        else
+        {
+            var request = (JsonObject)args!;
+            var (branch, nodes) = api switch
+            {
+                "GirlSpine_UnlockNodeOneKey" => (Value(request, "nIdx"), Numbers(request["tbOneKey"])),
+                "GirlSpine_MasterUnlock" => (operation.ActiveBranch, new[] { Value(request, "NodeId") }),
+                _ => (Value(request["tbInfo"], "Indx"), new[] { Value(request["tbInfo"], "InSubIdx") })
+            };
+            receipt.Watch(player.InventoryManager.GetNormalItemByTemplateId(GameResourceTemplateId.FromGdpl(5, 9, 1, 2)));
+            receipt.Watch(player.InventoryManager.GetNormalItemByTemplateId(GameResourceTemplateId.FromGdpl(5, 9, 1, 3)));
+            if (operation.Unlock(player, sync, branch, nodes) is { } error) return (Error(error), null);
+            OfflineActivityQuests.RecordNerveProgress(player, sync);
+            result = new JsonObject { ["tb"] = new JsonObject {
+                ["D"] = detail, ["pId"] = id, ["MastIdx"] = branch, ["SubIdx"] = nodes[^1] } };
+        }
+        sync.Items.Add(card.ToProto());
+        records[key] = state;
+        var update = SpineStrData.Set(player, detail, records);
+        if (!receipt.Commit()) return (Error(), null);
+        await player.SendPacket(CmdIds.NtfSetStrAttr, update);
+        return (result, sync);
     }
-
-    private static string GetSpineStrAttrJson(PlayerGameData data, uint detail)
-    {
-        var existing = data.StrAttrs.FirstOrDefault(x => x.Gid == SpineStrAttrGid && x.Sid == detail);
-        return existing?.Val ?? "{}";
-    }
-}
-
-internal sealed class ChildUnLockParam
-{
-    [JsonPropertyName("pId")]
-    public int CardId { get; set; }
-
-    [JsonPropertyName("tbInfo")]
-    public NodeInfo? Info { get; set; }
-
-    [JsonPropertyName("tbMat")]
-    public List<List<int>> Materials { get; set; } = [];
-}
-
-internal sealed class NodeInfo
-{
-    [JsonPropertyName("Indx")]
-    public int Indx { get; set; }
-
-    [JsonPropertyName("InSubIdx")]
-    public int InSubIdx { get; set; }
 }
 
 internal sealed class SpineStrData
 {
+    internal const uint Group = 30;
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
+
     [JsonPropertyName("ns")]
     public int Ns { get; set; } = 0;
 
@@ -179,4 +83,21 @@ internal sealed class SpineStrData
 
     [JsonPropertyName("tbr")]
     public List<int> Tbr { get; set; } = [];
+
+    internal static Dictionary<string, SpineStrData>? Read(PlayerInstance player, uint detail)
+    {
+        var json = player.Data.StrAttrs.FirstOrDefault(x => x.Gid == Group && x.Sid == detail)?.Val;
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, SpineStrData>>(json ?? "{}");
+        }
+        catch (JsonException) { return null; }
+    }
+
+    internal static NtfSetStrAttr Set(PlayerInstance player, uint detail, Dictionary<string, SpineStrData> records)
+    {
+        var json = JsonSerializer.Serialize(records);
+        player.SetStrAttr(Group, detail, json);
+        return new NtfSetStrAttr { Gid = Group, Sid = detail, Val = json };
+    }
 }

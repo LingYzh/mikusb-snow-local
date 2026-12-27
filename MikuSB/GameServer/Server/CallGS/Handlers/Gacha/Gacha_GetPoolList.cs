@@ -33,7 +33,9 @@ internal static class GachaPoolList
         await CallGSRouter.SendScript(connection, api, rsp.ToJsonString());
     }
 
-    public static Task SendOpenTimes(Connection connection)
+    public static Task SendOpenTimes(Connection connection) => SendOpenTimes(connection, 0);
+
+    internal static Task SendOpenTimes(Connection connection, uint request)
     {
         // Lua indexes this table with a numeric pool id (tbOpenTime[id]). A
         // JSON object has string keys after decoding, so id 1 would not find
@@ -53,6 +55,13 @@ internal static class GachaPoolList
         }
 
         var response = new JsonObject { ["tbOpenTime"] = openTimes };
+        if (request != 0)
+        {
+            OfflineGachaCatalog.Append(response, request);
+            var player = connection.Player!;
+            response["tbLocalDraw"] = Gacha_Launch.ReadCounts(player, LocalDrawHistory.Read(player),
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds()).ToJson();
+        }
         return CallGSRouter.SendScript(connection, "Gacha_GetOpenTime", response.ToJsonString());
     }
 }
@@ -61,7 +70,14 @@ internal static class GachaPoolList
 public class Gacha_GetOpenTime : ICallGSHandler
 {
     public Task Handle(Connection connection, string param, ushort seqNo)
-        => GachaPoolList.SendOpenTimes(connection);
+    {
+        var args = ScriptRequest.Parse(param);
+        if (args == null || !args.ContainsKey("nLocalGacha")) return GachaPoolList.SendOpenTimes(connection);
+        var request = ScriptRequest.UInt(args["nLocalRequest"]);
+        if (ScriptRequest.UInt(args["nLocalGacha"]) != OfflineGachaCatalog.Version || request == 0)
+            return CallGSRouter.SendScript(connection, "Gacha_GetOpenTime", """{"sErr":"error.BadParam"}""");
+        return GachaPoolList.SendOpenTimes(connection, request);
+    }
 }
 
 [CallGSApi("Gacha_GetPoolList")]

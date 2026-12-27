@@ -84,13 +84,14 @@ $config.Loader.Arguments += "-userdir=$(Join-Path $serverRoot 'Client_User_Data'
 $config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $configPath -Encoding UTF8
 
 $guiPublishDirectory = Join-Path $serverRoot 'LocalLauncher'
-Invoke-DotnetPublish -ProjectPath $localLauncherProject -OutputDirectory $guiPublishDirectory
-Get-ChildItem -LiteralPath $guiPublishDirectory -Filter 'SnowbreakLocalLauncher.*' -File | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $workspaceRoot $_.Name) -Force
+& dotnet publish $localLauncherProject -c Release -r win-x64 --self-contained true -p:DebugType=None -o $guiPublishDirectory
+if ($LASTEXITCODE -ne 0) {
+    throw "Local launcher publish failed (exit code $LASTEXITCODE)."
 }
+Copy-Item -LiteralPath (Join-Path $guiPublishDirectory 'SnowbreakLocalLauncher.exe') -Destination $workspaceRoot -Force
 
 Write-Host ''
 Write-Host 'Setup complete.'
 Write-Host '1. Run SnowbreakLocalLauncher.exe and select Start local server and client.'
-Write-Host '2. Approve the routing prompt once; it preserves the active VPN and system proxy.'
+Write-Host '2. Local ports are selected at startup and shared with this game session. No routing setup is required.'
 Write-Host '3. First server launch downloads the required public game-data resources when absent.'

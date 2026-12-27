@@ -1,4 +1,5 @@
 ﻿using MikuSB.Data;
+using MikuSB.Database;
 using MikuSB.Database.Character;
 using MikuSB.Enums.Item;
 using MikuSB.Enums.Player;
@@ -30,7 +31,11 @@ public class CommandGirl : ICommands
             {
                 var character = await player.CharacterManager!
                     .AddCharacter((ItemTypeEnum)config.Genre, config.Detail, config.Particular, config.Level,(uint)star,false);
-                if (character != null) girls.Add(character);
+                if (character != null)
+                {
+                    character.Level = (uint)level;
+                    girls.Add(character);
+                }
             }
         }
         else
@@ -41,9 +46,14 @@ public class CommandGirl : ICommands
                 await arg.SendMsg(I18NManager.Translate("Game.Command.Girl.NotFound"));
                 return;
             }
+            girl.Level = (uint)level;
             girls.Add(girl);
         }
-        if (girls.Count > 0) await player.SendPacket(new PacketNtfCallScript(girls));
+        if (girls.Count > 0)
+        {
+            DatabaseHelper.MarkDirty(player.Uid);
+            await player.SendPacket(new PacketNtfCallScript(girls));
+        }
         await arg.SendMsg(I18NManager.Translate("Game.Command.Girl.Added", girls.Count.ToString()));
     }
 
@@ -79,7 +89,11 @@ public class CommandGirl : ICommands
             girl.Level = (uint)level;
             girls.Add(girl);
         }
-        if (girls.Count > 0) await player.SendPacket(new PacketNtfCallScript(girls));
+        if (girls.Count > 0)
+        {
+            DatabaseHelper.MarkDirty(player.Uid);
+            await player.SendPacket(new PacketNtfCallScript(girls));
+        }
         await arg.SendMsg(I18NManager.Translate("Game.Command.Girl.UpdateLevel",
                 level.ToString(),
                 girls.Count.ToString()));
@@ -106,7 +120,7 @@ public class CommandGirl : ICommands
         {
             foreach (var girl in player.CharacterManager.CharacterData.Characters)
             {
-                girl.Spines = spines;
+                girl.Spines = [.. spines];
                 girl.ProLevel = proLevel;
                 girls.Add(girl);
             }
@@ -119,12 +133,16 @@ public class CommandGirl : ICommands
                 await arg.SendMsg(I18NManager.Translate("Game.Command.Girl.NotFound"));
                 return;
             }
-            girl.Spines = spines;
+            girl.Spines = [.. spines];
             girl.ProLevel = proLevel;
             girls.Add(girl);
         }
 
-        if (girls.Count > 0) await player.SendPacket(new PacketNtfCallScript(girls));
+        if (girls.Count > 0)
+        {
+            DatabaseHelper.MarkDirty(player.Uid);
+            await player.SendPacket(new PacketNtfCallScript(girls));
+        }
         await arg.SendMsg(I18NManager.Translate("Game.Command.Girl.UpdateNeuronicLevel",
                     level.ToString(), 
                     girls.Count.ToString()));
@@ -161,7 +179,11 @@ public class CommandGirl : ICommands
             girls.Add(girl);
         }
 
-        if (girls.Count > 0) await player.SendPacket(new PacketNtfCallScript(girls));
+        if (girls.Count > 0)
+        {
+            DatabaseHelper.MarkDirty(player.Uid);
+            await player.SendPacket(new PacketNtfCallScript(girls));
+        }
         await arg.SendMsg(I18NManager.Translate("Game.Command.Girl.UpdateBreakLevel",
                     level.ToString(),
                     girls.Count.ToString()));

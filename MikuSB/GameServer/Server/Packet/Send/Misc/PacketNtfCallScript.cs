@@ -1,6 +1,8 @@
 using MikuSB.Database.Character;
 using MikuSB.Database.Inventory;
 using MikuSB.Enums.Item;
+using MikuSB.Data;
+using MikuSB.GameServer.Game.Inventory;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Support;
 using MikuSB.Proto;
@@ -8,111 +10,52 @@ using MikuSB.TcpSharp;
 
 namespace MikuSB.GameServer.Server.Packet.Send.Misc;
 
+// Retain the inventory and GM constructor API. Pure attribute or item updates belong
+// on NtfSyncAttr. A script packet with a blank command causes an error in s2c.Dispatch.
 public class PacketNtfCallScript : BasePacket
 {
-    public PacketNtfCallScript(List<CharacterInfo> characters) : base(CmdIds.NtfScript)
+    public PacketNtfCallScript(List<CharacterInfo> characters) : base(CmdIds.NtfSyncAttr)
     {
-        var proto = new NtfCallScript
-        {
-            Api = "",
-            Arg = "{}",
-            ExtraSync = new NtfSyncPlayer
-            {
-                Items = { characters.Select(x => x.ToProto()) }
-            }
-        };
-
-        SetData(proto);
+        SetData(new NtfSyncPlayer { Items = { characters.Select(x => x.ToProto()) } });
     }
 
-    public PacketNtfCallScript(List<GameWeaponInfo> weapons) : base(CmdIds.NtfScript)
+    public PacketNtfCallScript(List<GameWeaponInfo> weapons) : base(CmdIds.NtfSyncAttr)
     {
-        var proto = new NtfCallScript
-        {
-            Api = "",
-            Arg = "{}",
-            ExtraSync = new NtfSyncPlayer
-            {
-                Items = { weapons.Select(x => x.ToProto()) }
-            }
-        };
-
-        SetData(proto);
+        SetData(new NtfSyncPlayer { Items = { weapons.Select(x => x.ToProto()) } });
     }
 
-    public PacketNtfCallScript(List<BaseGameItemInfo> items) : base(CmdIds.NtfScript)
+    public PacketNtfCallScript(List<BaseGameItemInfo> items) : base(CmdIds.NtfSyncAttr)
     {
-        var proto = new NtfCallScript
-        {
-            Api = "",
-            Arg = "{}",
-            ExtraSync = new NtfSyncPlayer
-            {
-                Items = { items.Select(x => x.ToProto()) }
-            }
-        };
-
-        SetData(proto);
+        SetData(new NtfSyncPlayer { Items = { items.Where(x => !GameData.WeaponParts.IsDisabled(x.TemplateId)).Select(x => x.ToProto()) } });
     }
 
-    public PacketNtfCallScript(List<GameSupportCardInfo> cards) : base(CmdIds.NtfScript)
+    public PacketNtfCallScript(List<GameSupportCardInfo> cards) : base(CmdIds.NtfSyncAttr)
     {
-        var proto = new NtfCallScript
-        {
-            Api = "",
-            Arg = "{}",
-            ExtraSync = new NtfSyncPlayer
-            {
-                Items = { cards.Select(ToSupportCardProto) }
-            }
-        };
-
-        SetData(proto);
+        SetData(new NtfSyncPlayer { Items = { cards.Select(ToSupportCardProto) } });
     }
 
-    public PacketNtfCallScript(List<GameSkinInfo> skins) : base(CmdIds.NtfScript)
+    public PacketNtfCallScript(List<GameSkinInfo> skins) : base(CmdIds.NtfSyncAttr)
     {
-        var proto = new NtfCallScript
-        {
-            Api = "",
-            Arg = "{}",
-            ExtraSync = new NtfSyncPlayer
-            {
-                Items = { skins.Select(x => x.ToProto()) }
-            }
-        };
-
-        SetData(proto);
+        SetData(new NtfSyncPlayer { Items = { skins.Select(x => x.ToProto()) } });
     }
 
-    public PacketNtfCallScript(InventoryData inventory) : base(CmdIds.NtfScript)
+    public PacketNtfCallScript(InventoryData inventory) : base(CmdIds.NtfSyncAttr)
     {
-        var proto = new NtfCallScript
-        {
-            Api = "",
-            Arg = "{}"
-        };
 
         var extraSync = new NtfSyncPlayer();
-        foreach (var item in inventory.Items.Values) extraSync.Items.Add(item.ToProto());
-        foreach (var skin in inventory.Skins.Values) extraSync.Items.Add(skin.ToProto());
-        foreach (var weapon in inventory.Weapons.Values) extraSync.Items.Add(weapon.ToProto());
+        inventory.AddVisibleItems(extraSync.Items);
         foreach (var supportCard in inventory.SupportCards.Values) extraSync.Items.Add(ToSupportCardProto(supportCard));
-        proto.ExtraSync = extraSync;
-        SetData(proto);
+        SetData(extraSync);
     }
 
-    public PacketNtfCallScript(PlayerInstance Player) : base(CmdIds.NtfScript)
+    public PacketNtfCallScript(PlayerInstance Player) : base(CmdIds.NtfSyncAttr)
     {
         Player.BuildPlayerAttr(true);
-        var proto = new NtfCallScript
-        {
-            Api = "",
-            Arg = "{}"
-        };
+
         var sync = new NtfSyncPlayer();
         foreach (var x in Player.Data.Attrs)
         {
+            if (InventorySync.HideAttribute(x.Gid, x.Sid)) continue;
             uint gid = x.Gid;
             uint sid = x.Sid;
             uint val = x.Val;
@@ -128,9 +71,7 @@ public class PacketNtfCallScript : BasePacket
         }
         foreach (var (key, value) in Player.BuildMoneySync())
             sync.Money[key] = value;
-        proto.ExtraSync = sync;
-
-        SetData(proto);
+        SetData(sync);
     }
 
     private static Item ToSupportCardProto(GameSupportCardInfo card)

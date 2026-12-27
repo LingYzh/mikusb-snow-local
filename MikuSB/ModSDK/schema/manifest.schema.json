@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "单机玩法 Lua 扩展清单 · API 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "version", "api", "entry", "capabilities"],
+  "properties": {
+    "id": {
+      "description": "全局唯一的小写扩展 ID，如 example.hello。点、下划线、连字符只能用于分隔。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+      "not": { "pattern": "\\s" }
+    },
+    "name": {
+      "description": "显示名。限单行，首尾不能留空白，最多 48 个 Unicode 码点。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "not": { "pattern": "^\\s|\\s$|[\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029\\uD800-\\uDFFF]" }
+    },
+    "version": {
+      "description": "扩展版本，如 1.0.0。三段十进制数字，除 0 外不能以 0 开头。",
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$",
+      "not": { "pattern": "\\s" }
+    },
+    "api": {
+      "description": "扩展所需的接口版本。",
+      "type": "integer",
+      "const": 1
+    },
+    "entry": {
+      "description": "相对清单目录的 Lua 文件，如 main.lua 或 src/menu.lua。用 / 分隔目录。",
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\\.lua$",
+      "not": { "pattern": "\\s" }
+    },
+    "capabilities": {
+      "description": "必须声明 ui.menu。可选 ui.catalog 分类目录、game.activities 基本快照、game.catalog 详细目录、game.navigation 本机导航、game.movies 本机影片、game.poolMovies 卡池完整播放。",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["ui.menu", "game.activities", "ui.catalog", "game.catalog", "game.navigation", "game.movies", "game.poolMovies"] },
+      "contains": { "const": "ui.menu" }
+    }
+  }
+}

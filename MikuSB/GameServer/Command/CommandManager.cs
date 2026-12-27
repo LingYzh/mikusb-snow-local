@@ -40,7 +40,9 @@ public class CommandManager
             CommandAlias.Add(alias, attr.Name);
     }
 
-    public static async void HandleCommand(string input, ICommandSender sender)
+    public static void HandleCommand(string input, ICommandSender sender) => _ = HandleCommandAsync(input, sender);
+
+    public static async Task HandleCommandAsync(string input, ICommandSender sender)
     {
         try
         {
@@ -61,9 +63,14 @@ public class CommandManager
                 }
             }
             argInfo.TargetUid = target;
-            if (SocketListener.Connections.Values.ToList().Find(item =>
-                (item as Connection)?.Player?.Uid == target) is Connection con)
-                argInfo.Target = con;
+            if (argInfo.Args.Count == 0)
+            {
+                await sender.SendMsg(I18NManager.Translate("Game.Command.Notice.InvalidArguments"));
+                return;
+            }
+            lock (SocketListener.Connections)
+                argInfo.Target = SocketListener.Connections.Values.OfType<Connection>()
+                    .FirstOrDefault(con => con.Player?.Uid == target);
 
             // find register cmd
             var cmdName = argInfo.Args[0];
@@ -98,7 +105,7 @@ public class CommandManager
                 {
                     argInfo.Args.RemoveAt(0);
                     isFound = true;
-                    methodInfo.Invoke(command, [argInfo]);
+                    await InvokeAsync(methodInfo, command, argInfo);
                     break;
                 }
             }
@@ -110,7 +117,7 @@ public class CommandManager
                 var attr = methodInfo.GetCustomAttribute<CommandDefaultAttribute>();
                 if (attr == null) continue;
                 isFound = true;
-                methodInfo.Invoke(command, [argInfo]);
+                await InvokeAsync(methodInfo, command, argInfo);
                 break;
             }
             if (isFound) return;
@@ -121,6 +128,17 @@ public class CommandManager
         catch (Exception ex)
         {
             Logger.Error(I18NManager.Translate("Game.Command.Notice.InternalError", ex.ToString()));
+            if (sender.GetSender() == (int)ServerEnum.Console)
+                await sender.SendMsg("指令未执行完成，请检查参数和服务端日志。");
+        }
+    }
+
+    private static async ValueTask InvokeAsync(MethodInfo method, ICommands command, CommandArg args)
+    {
+        switch (method.Invoke(command, [args]))
+        {
+            case ValueTask result: await result; break;
+            case Task task: await task; break;
         }
     }
 }

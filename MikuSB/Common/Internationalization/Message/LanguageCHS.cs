@@ -1,6 +1,18 @@
-﻿namespace MikuSB.Internationalization.Message;
+namespace MikuSB.Internationalization.Message;
 
 #region Root
+
+public class SoloTextCHS
+{
+    public string Desc => "按在线玩家的进度查看单机玩法并操作";
+    public string Usage => "在启动器选择「单机玩法」，或使用 /solo <项目> @UID 查看当前条件";
+}
+
+public class RewardTextCHS
+{
+    public string Desc => "查询并领取在线玩家可用的补给与基地奖励";
+    public string Usage => "用法：/reward status @UID、/reward meal <1-2> @UID、/reward house <1-6> @UID";
+}
 
 public class LanguageCHS
 {
@@ -132,6 +144,8 @@ public class CommandTextCHS
     public GirlTextCHS Girl { get; } = new();
     public GiveAllTextCHS GiveAll { get; } = new();
     public DebugTextCHS Debug { get; } = new();
+    public SoloTextCHS Solo { get; } = new();
+    public RewardTextCHS Reward { get; } = new();
     public GameCommandTextCHS Game { get; } = new();
 }
 
@@ -223,7 +237,7 @@ public class AccountTextCHS
 {
     public string Desc => "管理 SDK 登录使用的账号映射";
     public string Usage =>
-        "用法: /account create <邮箱> <UID>\n" +
+        "用法: /account create <账号> <UID|auto>\n" +
         "用法: /account delete <邮箱|UID>\n" +
         "用法: /account list";
     public string Created => "已创建账号映射: {0} -> UID {1}";
@@ -240,7 +254,7 @@ public class AccountTextCHS
 public class GirlTextCHS
 {
     public string Desc => "添加角色到玩家\n" +
-                          "detail 和 particular 可在 Resources/ExcelOutput/card.json 中查看\n\n" +
+                          "detail 和 particular 可在 Resources/item/templates/card.json 中查看\n\n" +
                           "注意：-1 表示所有角色\n";
 
     public string Usage =>
@@ -263,15 +277,12 @@ public class GiveAllTextCHS
 {
     public string Desc => "给予玩家所有物品\n" +
                           "注意：-1 表示全部";
-    public string Usage => "用法：/giveall weapon <detail/-1> -p<特定> -l<等級>\n" +
-                           "用法：/giveall weaponskin <detail/-1> -p<特定>\n" +
-                           "用法：/giveall card <detail/-1> -p<特定> -l<等級>" +
-                           "用法：/giveall profile <detail/-1> -g<类型> -p<特定> -l<等级>" +
-                           "用法：/giveall skinpart <detail/-1> -g<類型> -p<特定> -l<等級>" +
-                           "用法：/giveall weaponpart <detail/-1> -g<類型> -p<特定> -l<等級>" +
-                           "用法：/giveall call <detail/-1> -g<類型> -p<特定> -l<等級>";
+    public string Usage => "用法: /giveall weapon <detail/-1> -p<特定> -l<等级>\n" +
+                           "用法: /giveall weaponskin <detail/-1> -p<特定>\n" +
+                           "用法: /giveall card <detail/-1> -p<特定> -t<模板等级> -l<等级>\n" +
+                           "用法: /giveall <profile|skinpart|weaponpart|call|skin|furniture> <detail/-1> -g<类型> -p<特定> -l<模板等级>";
     public string NotFound => "未找到 {0}！";
-    public string GiveAllItems => "已向玩家添加 {0} 个 {1}！";
+    public string GiveAllItems => "已向玩家添加 {1} 个{0}。";
 }
 
 /// <summary>
@@ -280,7 +291,7 @@ public class GiveAllTextCHS
 public class DebugTextCHS
 {
     public string Desc => "调试包输出开关";
-    public string Usage => "用法: /debug [on|off|simple|detail|file]";
+    public string Usage => "用法: /debug [on|off|simple|detail|file|stats]";
     public string Enabled => "已启用调试包输出。";
     public string Disabled => "已禁用调试包输出。";
     public string SimpleEnabled => "已启用简单调试包输出。";

@@ -4,7 +4,8 @@ namespace MikuSB.GameServer.Game.Support;
 
 public static class SupportAffixService
 {
-    public static (uint AffixId, uint Tier) GenerateRandomAffix(int poolId, IEnumerable<uint>? excludedAffixIds = null)
+    public static (uint AffixId, uint Tier) GenerateRandomAffix(int poolId, IEnumerable<uint>? excludedAffixIds = null,
+        Random? random = null)
     {
         if (!GameData.SupportAffixPoolData.TryGetValue(poolId, out var pool))
             return (0, 0);
@@ -14,7 +15,8 @@ public static class SupportAffixService
             return (0, 0);
 
         var totalWeight = groups.Sum(x => x.Weight);
-        var roll = Random.Shared.Next(totalWeight);
+        random ??= Random.Shared;
+        var roll = random.Next(totalWeight);
         var cumulative = 0;
         var selectedAffixs = groups[0].Affixs;
 
@@ -36,9 +38,9 @@ public static class SupportAffixService
         if (candidates.Count == 0)
             candidates = selectedAffixs.ToList();
 
-        var affixId = candidates[Random.Shared.Next(candidates.Count)];
+        var affixId = candidates[random.Next(candidates.Count)];
         var tierCount = GameData.SupportAffixData.GetValueOrDefault(affixId)?.TierCount ?? 5;
-        var tier = (uint)(Random.Shared.Next(tierCount) + 1);
+        var tier = (uint)(random.Next(tierCount) + 1);
         return ((uint)affixId, tier);
     }
 

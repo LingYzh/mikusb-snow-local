@@ -1,5 +1,7 @@
 using MikuSB.Data;
 using MikuSB.Data.Excel;
+using MikuSB.GameServer.Game.Festival;
+using MikuSB.Proto;
 using System.Globalization;
 using System.Text.Json.Nodes;
 
@@ -10,7 +12,8 @@ public class DreamCard_CheckOpen : ICallGSHandler
 {
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var now = DateTime.Now;
+        var clock = DateTimeOffset.UtcNow;
+        var now = clock.UtcDateTime.AddHours(8);
         var ids = GameData.DreamCardActivityData.Values
             .Where(x => IsOpen(x, now))
             .OrderBy(x => x.ID)
@@ -22,7 +25,16 @@ public class DreamCard_CheckOpen : ICallGSHandler
             ["tbID"] = new JsonArray(ids)
         };
 
-        await CallGSRouter.SendScript(connection, "DreamCard_CheckOpen", response.ToJsonString());
+        var sync = new NtfSyncPlayer();
+        if (ids.Length != 0)
+        {
+            var selection = string.IsNullOrWhiteSpace(param) ? new JsonObject() : ScriptRequest.Parse(param);
+            var period = selection == null ? null : DreamCardPeriods.Open(
+                new FestivalPlayer(connection.Player!, sync), selection, clock.ToUnixTimeSeconds());
+            if (period != null) response["tbOfflinePeriod"] = period;
+            else if (selection == null || selection.ContainsKey("nOfflinePeriod")) response = FestivalData.Error();
+        }
+        await CallGSRouter.SendScript(connection, "DreamCard_CheckOpen", response.ToJsonString(), sync);
     }
 
     private static bool IsOpen(DreamCardActivityExcel config, DateTime now)

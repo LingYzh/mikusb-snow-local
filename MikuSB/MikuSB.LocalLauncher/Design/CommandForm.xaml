@@ -1,0 +1,71 @@
+<UserControl x:Class="MikuSB.LocalLauncher.Design.CommandForm"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <DataTemplate x:Key="Choice">
+            <Button Style="{StaticResource FormChoice}" CommandParameter="{Binding Key}" Content="{Binding Label}"
+                    Command="{Binding DataContext.Action, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+        </DataTemplate>
+        <DataTemplate x:Key="Field">
+            <Grid Margin="0,0,0,9">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="83"/>
+                    <ColumnDefinition/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Label}" FontWeight="Medium"/>
+                <Button Grid.Column="1" Style="{StaticResource FormPick}" Visibility="{Binding IsPick, Converter={StaticResource Show}}"
+                        Command="{Binding DataContext.Action, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                        CommandParameter="{Binding Pick}" ToolTip="{Binding Display}" AutomationProperties.Name="{Binding Label}">
+                    <DockPanel>
+                        <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Right}" Foreground="{StaticResource Blue}"
+                                 Width="16" Height="16" DockPanel.Dock="Right" Margin="6,0,0,0"/>
+                        <TextBlock Text="{Binding Display}"/>
+                    </DockPanel>
+                </Button>
+                <TextBox Grid.Column="1" Style="{StaticResource PortField}" Width="Auto" FontFamily="{StaticResource BodyFace}"
+                         FontSize="14" HorizontalContentAlignment="Left" Padding="10,0" Visibility="{Binding IsText, Converter={StaticResource Show}}"
+                         MaxLength="480" AutomationProperties.Name="{Binding Label}" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"/>
+                <DockPanel Grid.Column="1" Visibility="{Binding IsNumber, Converter={StaticResource Show}}">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource FormStep}" Width="58" FontSize="13" Content="最高" Margin="7,0,0,0"
+                            Command="{Binding DataContext.Action, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding Maximum}"/>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource FormStep}" Content="＋" Margin="6,0,0,0"
+                            Command="{Binding DataContext.Action, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                            CommandParameter="{Binding Plus}" AutomationProperties.Name="增加"/>
+                    <Button DockPanel.Dock="Left" Style="{StaticResource FormStep}" Content="−" Margin="0,0,6,0"
+                            Command="{Binding DataContext.Action, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                            CommandParameter="{Binding Minus}" AutomationProperties.Name="减少"/>
+                    <TextBox Style="{StaticResource PortField}" Width="Auto" MaxLength="4" AutomationProperties.Name="{Binding Label}"
+                             Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"/>
+                </DockPanel>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,13">
+            <Button Style="{StaticResource BaseButton}" Height="33" Padding="3,0,8,0" CommandParameter="categories"
+                    Foreground="{StaticResource Blue}" AutomationProperties.Name="返回指令分类" x:Name="Categories">
+                <StackPanel Orientation="Horizontal">
+                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Left}" Width="16" Height="16"/>
+                    <TextBlock Text="全部指令" FontSize="13" Margin="4,0,0,0"/>
+                </StackPanel>
+            </Button>
+            <TextBlock Text="{Binding FormTitle}" HorizontalAlignment="Right" FontSize="18" FontWeight="Bold"/>
+        </DockPanel>
+        <ScrollViewer Style="{StaticResource FloatingScroll}" x:Name="Body" Focusable="False">
+            <StackPanel IsEnabled="{Binding CanEditForm}" Margin="0,0,3,0">
+                <ItemsControl ItemsSource="{Binding FormActions}" ItemTemplate="{StaticResource Choice}" Margin="0,0,-5,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Columns="{Binding FormColumns}"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+                <ItemsControl ItemsSource="{Binding FormScopes}" ItemTemplate="{StaticResource Choice}" Margin="0,0,-5,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                </ItemsControl>
+                <ItemsControl x:Name="Fields" ItemsSource="{Binding FormFields}" ItemTemplate="{StaticResource Field}" Margin="0,13,0,0"/>
+                <Border Height="1" Background="{StaticResource BorderLine}" Margin="0,8,0,11"/>
+                <TextBlock Style="{StaticResource Note}" Text="{Binding FormHelp}" Margin="1,0,3,0"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

@@ -1,113 +1,93 @@
-using MikuSB.Data;
-using MikuSB.Data.Excel;
-using MikuSB.Database.Player;
-using MikuSB.GameServer.Game.Player;
-using MikuSB.Proto;
-using System.Globalization;
 using System.Text.Json.Nodes;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Reward;
+using MikuSB.Proto;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.BattlePass;
 
 [CallGSApi("BattlePassLogic_ClientRefresh")]
-public class BattlePassLogic_ClientRefresh : ICallGSHandler
+public sealed class BattlePassLogic_ClientRefresh : ICallGSHandler
 {
-    private const uint GroupId = 25;
-    private const uint CurIdSid = 1;
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        Respond(connection, "BattlePassLogic_ClientRefresh", param);
 
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    internal static async Task Respond(Connection connection, string api, string param)
     {
-        var now = DateTime.Now;
-        var battlePass = ResolveCurrent(GameData.BattlePassTimeData.Values, now);
-        var player = connection.Player!;
+        var (reply, sync) = await Process(connection.Player!, api, param, DateTimeOffset.UtcNow);
+        await CallGSRouter.SendScript(connection, api, reply.ToJsonString(), sync);
+    }
+
+    internal static async Task<(JsonObject Reply, NtfSyncPlayer Sync)> Process(PlayerInstance player,
+        string api, string param, DateTimeOffset now)
+    {
+        using var change = api is "BattlePassLogic_GetPassAward" or "BattlePassLogic_QuickGetReward" or
+            "BattlePassLogic_BuyLevel" ? new OfflineBattlePass.Change(player) : null;
         var sync = new NtfSyncPlayer();
-
-        if (battlePass == null)
+        var reply = new JsonObject();
+        var refreshed = OfflineBattlePass.Refresh(player, sync, OfflineActivityState.SignDay(now.ToUnixTimeSeconds()));
+        switch (api)
         {
-            SetAttr(player, CurIdSid, 0, sync);
-            await CallGSRouter.SendScript(connection, "BattlePassLogic_ClientRefresh", "{}", sync);
-            return;
+            case "BattlePassLogic_ClientRefresh":
+                if (OfflineBattlePass.Current is { } pass)
+                {
+                    reply["nId"] = pass.Id;
+                    reply["nStartTime"] = OfflineActivityState.Timestamp(pass.StartTime);
+                    reply["nEndTime"] = OfflineActivityState.Timestamp(pass.EndTime);
+                }
+                break;
+            case "BattlePassLogic_FirstOpen":
+                OfflineBattlePass.FirstOpen(player, sync);
+                break;
+            case "BattlePassLogic_BuyLevel":
+                reply = OfflineSeasonProgress.BuyLevels(player, sync,
+                    ScriptRequest.UInt(ScriptRequest.Parse(param)?["nLevel"]), now);
+                break;
+            case "BattlePassLogic_QuickGetReward":
+                reply["tbAwards"] = OfflineBattlePass.ClaimTasks(player, sync, ScriptRequest.Parse(param)?["tbIdList"] as JsonArray);
+                break;
+            case "BattlePassLogic_GetPassAward":
+                reply["tbAwards"] = await OfflineBattlePass.ClaimLevels(player, sync, change);
+                break;
         }
-
-        SetAttr(player, CurIdSid, battlePass.Id, sync);
-
-        var response = new JsonObject
+        if (refreshed || sync.Custom.Count != 0)
         {
-            ["nId"] = battlePass.Id,
-            ["nStartTime"] = ToUnixSeconds(ParseConfigTime(battlePass.StartTime)),
-            ["nEndTime"] = ToUnixSeconds(ParseConfigTime(battlePass.EndTime))
-        };
-
-        await CallGSRouter.SendScript(connection, "BattlePassLogic_ClientRefresh", response.ToJsonString(), sync);
-    }
-
-    private static BattlePassTimeExcel? ResolveCurrent(IEnumerable<BattlePassTimeExcel> configs, DateTime now)
-    {
-        var parsed = configs
-            .Select(x => new
+            if (change == null) RewardGrant.Save(player);
+            else if (!change.Save(sync))
             {
-                Config = x,
-                Start = ParseConfigTime(x.StartTime),
-                End = ParseConfigTime(x.EndTime)
-            })
-            .Where(x => x.Start.HasValue && x.End.HasValue)
-            .OrderBy(x => x.Start)
-            .ToList();
-
-        var current = parsed.FirstOrDefault(x => x.Start <= now && now < x.End);
-        if (current != null)
-            return current.Config;
-
-        var latestStarted = parsed.LastOrDefault(x => x.Start <= now && x.End > x.Start);
-        return latestStarted?.Config;
-    }
-
-    private static DateTime? ParseConfigTime(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        var normalized = raw.Trim().Trim('[', ']');
-        if (normalized.Length != 12)
-            return null;
-
-        return DateTime.TryParseExact(
-            normalized,
-            "yyyyMMddHHmm",
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.None,
-            out var value)
-            ? value
-            : null;
-    }
-
-    private static long ToUnixSeconds(DateTime? value)
-    {
-        return value.HasValue ? new DateTimeOffset(value.Value).ToUnixTimeSeconds() : 0L;
-    }
-
-    private static void SetAttr(PlayerInstance player, uint sid, uint value, NtfSyncPlayer sync)
-    {
-        var attr = GetOrCreateAttr(player, sid);
-        if (attr.Val != value)
-        {
-            attr.Val = value;
-            sync.Custom[player.ToPackedAttrKey(GroupId, sid)] = value;
-            sync.Custom[player.ToShiftedAttrKey(GroupId, sid)] = value;
+                var error = LocalTables.Error("ui.TxtNotOpen");
+                if (api != "BattlePassLogic_BuyLevel") error["tbAwards"] = new JsonArray();
+                return (error, new());
+            }
         }
+        return (reply, sync);
     }
+}
 
-    private static PlayerAttr GetOrCreateAttr(PlayerInstance player, uint sid)
-    {
-        var attr = player.Data.Attrs.FirstOrDefault(x => x.Gid == GroupId && x.Sid == sid);
-        if (attr != null)
-            return attr;
+[CallGSApi("BattlePassLogic_FirstOpen")]
+public sealed class BattlePassLogic_FirstOpen : ICallGSHandler
+{
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        BattlePassLogic_ClientRefresh.Respond(connection, "BattlePassLogic_FirstOpen", param);
+}
 
-        attr = new PlayerAttr
-        {
-            Gid = GroupId,
-            Sid = sid
-        };
-        player.Data.Attrs.Add(attr);
-        return attr;
-    }
+[CallGSApi("BattlePassLogic_BuyLevel")]
+public sealed class BattlePassLogic_BuyLevel : ICallGSHandler
+{
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        BattlePassLogic_ClientRefresh.Respond(connection, "BattlePassLogic_BuyLevel", param);
+}
+
+[CallGSApi("BattlePassLogic_QuickGetReward")]
+public sealed class BattlePassLogic_QuickGetReward : ICallGSHandler
+{
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        BattlePassLogic_ClientRefresh.Respond(connection, "BattlePassLogic_QuickGetReward", param);
+}
+
+[CallGSApi("BattlePassLogic_GetPassAward")]
+public sealed class BattlePassLogic_GetPassAward : ICallGSHandler
+{
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        BattlePassLogic_ClientRefresh.Respond(connection, "BattlePassLogic_GetPassAward", param);
 }

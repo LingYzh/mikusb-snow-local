@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Common\Common.csproj" />
     <ProjectReference Include="..\GameServer\GameServer.csproj" />
+    <ProjectReference Include="..\SdkServer\SdkServer.csproj" />
   </ItemGroup>
 
 </Project>

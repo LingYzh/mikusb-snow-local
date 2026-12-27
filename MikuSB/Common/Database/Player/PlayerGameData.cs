@@ -53,7 +53,7 @@ public class PlayerGameData : BaseDatabaseDataHelper
             Name = displayName,
             Level = Level,
             Sex = Gender,
-            Sign = Signature,
+            Sign = Signature ?? "",
         };
         return proto;
     }

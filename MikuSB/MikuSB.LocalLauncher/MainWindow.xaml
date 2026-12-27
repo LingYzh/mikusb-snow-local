@@ -1,0 +1,13 @@
+<Window x:Class="MikuSB.LocalLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:MikuSB.LocalLauncher.Design"
+        Title="尘白禁区 · 本地启动器" Icon="Snowbreak.ico"
+        Width="1088" Height="644" MinWidth="830" MinHeight="500" WindowStartupLocation="CenterScreen"
+        WindowStyle="None" ResizeMode="CanResize" Background="#E8F2FF" UseLayoutRounding="True">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="62" CornerRadius="0" ResizeBorderThickness="6"
+                      GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <ui:LauncherSurface x:Name="View"/>
+</Window>

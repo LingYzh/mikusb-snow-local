@@ -1,0 +1,32 @@
+<UserControl x:Class="MikuSB.LocalLauncher.Design.LoginNoticePane"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:cfg="clr-namespace:MikuSB.Configuration">
+    <UserControl.Resources>
+        <Style x:Key="NoticeText" TargetType="TextBlock" BasedOn="{StaticResource Note}">
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="LineHeight" Value="25"/>
+        </Style>
+    </UserControl.Resources>
+    <ScrollViewer x:Name="Scroll" Style="{StaticResource FloatingScroll}" Margin="0,0,-15,0"
+                  AutomationProperties.Name="{x:Static cfg:LocalLoginNotice.Title}">
+        <StackPanel Margin="0,0,15,0">
+            <Border Style="{StaticResource Pane}" Background="{StaticResource Pale}" BorderThickness="0" Padding="18,15">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Info}" Foreground="{StaticResource Blue}" Width="18" Height="18"/>
+                        <TextBlock Text="仅供本机测试" Style="{StaticResource Label}" Foreground="{StaticResource Blue}" Margin="8,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource NoticeText}" Margin="0,8,0,0" Foreground="{StaticResource Ink}" Text="{x:Static cfg:LocalLoginNotice.Intro}"/>
+                </StackPanel>
+            </Border>
+            <TextBlock Style="{StaticResource Label}" Text="使用哪个账号？" Margin="3,25,3,7"/>
+            <TextBlock Style="{StaticResource NoticeText}" Text="{x:Static cfg:LocalLoginNotice.Account}" Margin="3,0"
+                       FontWeight="Medium" Foreground="{StaticResource Ink}"/>
+            <Border Style="{StaticResource Rule}" Margin="3,21"/>
+            <TextBlock Style="{StaticResource Label}" Text="协议页打不开怎么办？" Margin="3,0,3,6"/>
+            <TextBlock Style="{StaticResource NoticeText}" Text="{x:Static cfg:LocalLoginNotice.Browser}" Margin="3,0"/>
+            <TextBlock x:Name="Choice" Style="{StaticResource NoticeText}" Text="{x:Static cfg:LocalLoginNotice.Consent}" Margin="3,10,3,5"/>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

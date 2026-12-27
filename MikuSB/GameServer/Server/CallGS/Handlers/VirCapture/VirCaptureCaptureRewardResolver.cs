@@ -1,134 +1,44 @@
 using MikuSB.Data.Excel;
-using MikuSB.Util;
-using Newtonsoft.Json.Linq;
+using MikuSB.GameServer.Game.Exploration;
+using static MikuSB.GameServer.Game.Exploration.ExplorationTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.VirCapture;
 
 internal static class VirCaptureCaptureRewardResolver
 {
-    private static readonly Lock CacheLock = new();
-    private static readonly Dictionary<string, Dictionary<uint, VirCaptureLevelRegionReward>> RegionCache = [];
-    private static readonly Dictionary<string, Dictionary<uint, List<uint>>> BossCache = [];
+    // VirCapture:GetMapBossIndex uses offsets 11..15 inside each map. The
+    // spawn, marker and captured card must all refer to the same variant.
+    private const uint BossBase = 10;
 
-    public static List<uint>? ResolveGdpl(VirCaptureCaptureRegionExcel captureRegion, uint regionId)
+    internal static void PrepareBosses(Expedition e, VirCaptureCaptureRegionExcel region)
     {
-        if (string.IsNullOrWhiteSpace(captureRegion.LevelRegionName))
-            return null;
-
-        var regionMap = GetOrLoadRegionMap(captureRegion.LevelRegionName);
-        if (!regionMap.TryGetValue(regionId, out var regionReward))
-            return null;
-
-        if (regionReward.PalType == 2)
-            return GetOrLoadBossMap(captureRegion.LevelRegionName).GetValueOrDefault(regionId);
-
-        return regionReward.Rewards1;
-    }
-
-    private static Dictionary<uint, VirCaptureLevelRegionReward> GetOrLoadRegionMap(string mapName)
-    {
-        lock (CacheLock)
+        var slot = VirCaptureStateHelper.FindOrAllocateMapSlot(e.Player, region.Id);
+        if (slot == 0 || string.IsNullOrWhiteSpace(region.LevelRegionName)) return;
+        foreach (var group in Rows($"dlc/vircapture/{region.LevelRegionName}/boss")
+            .Where(x => x.U("Id") is >= 1 and <= 5 && x.U("IndexId") > 0 && x["Boss"].Numbers().Length >= 4)
+            .GroupBy(x => x.U("Id")))
         {
-            if (RegionCache.TryGetValue(mapName, out var cached))
-                return cached;
-
-            var loaded = new Dictionary<uint, VirCaptureLevelRegionReward>();
-            var path = Path.Combine(
-                ConfigManager.Config.Path.ResourcePath,
-                "dlc",
-                "vircapture",
-                mapName,
-                "region_info.json");
-
-            if (File.Exists(path))
-            {
-                var array = JArray.Parse(File.ReadAllText(path));
-                foreach (var token in array)
-                {
-                    var id = ReadUInt(token["Id"]);
-                    if (id == 0)
-                        continue;
-
-                    loaded[id] = new VirCaptureLevelRegionReward
-                    {
-                        PalType = ReadInt(token["PalType"]),
-                        Rewards1 = token["Rewards1"]?.ToObject<List<uint>>() ?? []
-                    };
-                }
-            }
-
-            RegionCache[mapName] = loaded;
-            return loaded;
+            var sid = slot + BossBase + group.Key;
+            if (group.Any(x => x.U("IndexId") == e.Get(128, sid))) continue;
+            var selected = Weighted(group.Select(x => (x.U("IndexId"), x.U("Weight"))));
+            e.Set(128, sid, selected > 0 ? selected : group.First().U("IndexId"));
         }
     }
 
-    private static Dictionary<uint, List<uint>> GetOrLoadBossMap(string mapName)
+    internal static List<uint>? ResolveGdpl(Expedition e, VirCaptureCaptureRegionExcel region, uint point)
     {
-        lock (CacheLock)
-        {
-            if (BossCache.TryGetValue(mapName, out var cached))
-                return cached;
+        if (string.IsNullOrWhiteSpace(region.LevelRegionName)) return null;
+        var dir = $"dlc/vircapture/{region.LevelRegionName}/";
+        var row = Find(dir + "region_info", point, "Id");
+        if (row == null) return null;
+        if (row.U("PalType") != 2) return [.. row["Rewards1"].Numbers()];
 
-            var loaded = new Dictionary<uint, List<uint>>();
-            var path = Path.Combine(
-                ConfigManager.Config.Path.ResourcePath,
-                "dlc",
-                "vircapture",
-                mapName,
-                "boss.json");
-
-            if (File.Exists(path))
-            {
-                var array = JArray.Parse(File.ReadAllText(path));
-                foreach (var token in array)
-                {
-                    var regionId = ReadUInt(token["RegionId"]);
-                    var boss = token["Boss"]?.ToObject<List<uint>>();
-                    if (regionId == 0 || boss == null || boss.Count < 4)
-                        continue;
-
-                    loaded.TryAdd(regionId, boss);
-                }
-            }
-
-            BossCache[mapName] = loaded;
-            return loaded;
-        }
-    }
-
-    private sealed class VirCaptureLevelRegionReward
-    {
-        public int PalType { get; init; }
-        public List<uint> Rewards1 { get; init; } = [];
-    }
-
-    private static uint ReadUInt(JToken? token)
-    {
-        if (token == null || token.Type == JTokenType.Null)
-            return 0;
-
-        return token.Type switch
-        {
-            JTokenType.Integer => token.Value<uint>(),
-            JTokenType.Float => Math.Max(0u, (uint)token.Value<double>()),
-            JTokenType.String when uint.TryParse(token.Value<string>(), out var value) => value,
-            JTokenType.String => 0,
-            _ => 0
-        };
-    }
-
-    private static int ReadInt(JToken? token)
-    {
-        if (token == null || token.Type == JTokenType.Null)
-            return 0;
-
-        return token.Type switch
-        {
-            JTokenType.Integer => token.Value<int>(),
-            JTokenType.Float => (int)token.Value<double>(),
-            JTokenType.String when int.TryParse(token.Value<string>(), out var value) => value,
-            JTokenType.String => 0,
-            _ => 0
-        };
+        var slot = VirCaptureStateHelper.FindOrAllocateMapSlot(e.Player, region.Id);
+        if (slot == 0) return null;
+        // Old active saves can precede the local allocation of a boss index.
+        PrepareBosses(e, region);
+        var boss = Rows(dir + "boss").FirstOrDefault(x => x.U("RegionId") == point &&
+            x.U("Id") is >= 1 and <= 5 && x.U("IndexId") == e.Get(128, slot + BossBase + x.U("Id")));
+        return boss == null ? null : [.. boss["Boss"].Numbers()];
     }
 }

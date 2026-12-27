@@ -3,12 +3,14 @@ using MikuSB.Data.Excel;
 using MikuSB.Database;
 using MikuSB.Database.Player;
 using MikuSB.Enums.Item;
+using MikuSB.GameServer.Game.Activity;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
 using Newtonsoft.Json.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Gacha;
@@ -35,17 +37,24 @@ public class Gacha_Launch : ICallGSHandler
     private const int UpSelectGetFlagIndex = 1;
     private static readonly Random Rng = new();
 
+    internal static LocalDrawCounts ReadCounts(PlayerInstance player, LocalDrawHistory history, long now) =>
+        history.Counts(GetAttr(player, GachaGid, SidTotalTime), GetAttr(player, GachaGid, SidDailyTotalTime), now);
+
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<GachaLaunchParam>(param);
-        if (req == null || req.NId == 0 || req.NTime is not (1 or 10))
+        GachaLaunchParam? req;
+        try { req = JsonSerializer.Deserialize<GachaLaunchParam>(param); }
+        catch (JsonException) { req = null; }
+        if (req == null || req.NId <= 0 || req.NTime is not (1 or 10))
         {
             await CallGSRouter.SendScript(connection, "Gacha_Launch", "{\"sErr\":\"error.BadParam\"}");
             return;
         }
 
-        if (!GameData.GachaData.TryGetValue((uint)req.NId, out var gachaCfg))
+        var gachaCfg = req.BPickUp ? GachaPickUp.Selected(player, (uint)req.NId) :
+            GameData.GachaData.GetValueOrDefault((uint)req.NId);
+        if (gachaCfg == null)
         {
             await CallGSRouter.SendScript(connection, "Gacha_Launch", "{\"sErr\":\"error.BadParam\"}");
             return;
@@ -66,11 +75,44 @@ public class Gacha_Launch : ICallGSHandler
 
         var pityState = LoadPityState(player, gachaCfg);
         var upSelectState = LoadUpSelectState(player, gachaCfg);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var history = LocalDrawHistory.Read(player);
+        var counts = ReadCounts(player, history, now);
+        GachaPoolItem? assigned = null;
+        if (req.LocalVersion is not null)
+        {
+            var entry = OfflineGachaCatalog.Find((uint)req.NId);
+            var overLimit = entry != null && (ulong)counts.Today + (uint)req.NTime > entry.DailyLimit;
+            // Match the confirmed draw to the displayed pool, pick and total. A retry
+            // of an accepted draw is stale, even following a reconnect or pool switch.
+            if (req.LocalVersion != OfflineGachaCatalog.Version || entry == null ||
+                req.ExpectedPool != gachaCfg.ID || req.BPickUp != (entry.Choices.Length != 0) ||
+                req.ExpectedTotal != counts.Total || overLimit ||
+                entry.Type == 0 && (req.NTime != 10 || pityState.PoolTotalTime + 10 > entry.RookieLimit))
+            {
+                var rejection = new JsonObject
+                {
+                    ["sErr"] = "error.BadParam", ["tbLocalDraw"] = counts.ToJson(), ["bLocalLimit"] = overLimit
+                };
+                await CallGSRouter.SendScript(connection, "Gacha_Launch", rejection.ToJsonString());
+                return;
+            }
+            if (pityState.PoolTotalTime == 0 && entry.Assignment.Length == 4)
+                assigned = FindExactItem(allPoolItems, entry.Assignment);
+            if (gachaCfg.UpSelect == 1 && assigned == null &&
+                (upSelectState.SelectedItem == null ||
+                 FindExactItem(allPoolItems, upSelectState.SelectedItem)?.UPSelectTag != 1))
+            {
+                await CallGSRouter.SendScript(connection, "Gacha_Launch", "{\"sErr\":\"error.BadParam\"}");
+                return;
+            }
+        }
         var config = BuildRuntimeConfig(gachaCfg, poolNames);
         var awards = new List<List<uint>>();
         var tbNew = new List<int>();
         var tbTrigger = new List<bool>();
         var syncItems = new List<Item>();
+        uint addedSupports = 0;
         var sync = new NtfSyncPlayer();
 
         for (int i = 0; i < req.NTime; i++)
@@ -88,9 +130,20 @@ public class Gacha_Launch : ICallGSHandler
             GachaPoolItem? item;
             bool trigger = false;
 
-            if (hitHardPity)
+            if (i == 0 && assigned != null)
             {
-                item = PickGuaranteedItem(gachaCfg, config, preferUp: forceTopUp);
+                item = assigned;
+            }
+            else if (hitHardPity)
+            {
+                // The standard limited tables have two equally weighted top-rarity sources.
+                // An ordinary pity hit rolls across both. A saved guarantee still uses only UP.
+                var standard = req.LocalVersion != null && !forceTopUp && gachaCfg.ProtectType == 2 &&
+                    config.UpTarget != null && config.ProtectPools.Count == 2 && poolNames.Count == 2 &&
+                    config.ProtectPools.Contains(config.UpTarget) &&
+                    config.ProtectPools.All(r => r.Rarity == config.TopRarity && poolNames.Contains(r.PoolName));
+                item = standard ? PickItem(allPoolItems, config.TopRarity)
+                    : PickGuaranteedItem(gachaCfg, config, preferUp: forceTopUp);
                 trigger = item != null;
             }
             else
@@ -168,7 +221,11 @@ public class Gacha_Launch : ICallGSHandler
                 case ItemTypeEnum.TYPE_SUPPORT:
                 {
                     var cardInfo = await player.InventoryManager.AddSupportCardItem(d, p, l, sendPacket: false);
-                    if (cardInfo != null) syncItems.Add(cardInfo.ToProto());
+                    if (cardInfo != null)
+                    {
+                        syncItems.Add(cardInfo.ToProto());
+                        addedSupports++;
+                    }
                     break;
                 }
                 default:
@@ -190,15 +247,26 @@ public class Gacha_Launch : ICallGSHandler
         }
 
         var accumulatedBoxCount = await ApplyAccumulateBoxAsync(player, gachaCfg, pityState, awards.Count, sync);
+        counts = counts.Add((uint)awards.Count);
+        SetAttr(player, sync, GachaGid, SidTotalTime, counts.Total);
+        SetAttr(player, sync, GachaGid, SidDailyTotalTime, counts.Today);
         SavePityState(player, gachaCfg, pityState, awards.Count, sync);
-        SaveUpSelectState(player, gachaCfg, upSelectState, sync);
+        if (assigned == null || upSelectState.SelectedItem != null)
+            SaveUpSelectState(player, gachaCfg, upSelectState, sync);
+        OfflineActivityQuests.RecordEchoProgress(player, sync);
+        if (addedSupports != 0)
+            OfflineActivityQuests.RecordEvent(player, sync, 3, 3, addedSupports);
+        if (syncItems.Count != 0)
+            OfflineActivityQuests.RecordSevenDayInventory(player, sync);
+        history.Append(player, gachaCfg, awards, now);
         DatabaseHelper.SaveDatabaseType(player.Data);
         DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
         DatabaseHelper.SaveDatabaseType(player.CharacterManager.CharacterData);
 
         sync.Items.AddRange(syncItems);
 
-        var rsp = BuildResponse(req.NId, awards, tbNew, tbTrigger, accumulatedBoxCount);
+        var rsp = BuildResponse(req.NId, awards, tbNew, tbTrigger, accumulatedBoxCount,
+            req.LocalVersion == OfflineGachaCatalog.Version ? counts : null);
         await CallGSRouter.SendScript(connection, "Gacha_Launch", rsp, sync);
     }
 
@@ -396,8 +464,6 @@ public class Gacha_Launch : ICallGSHandler
     {
         var baseSid = GetBaseSid(gachaCfg);
 
-        SetAttr(player, sync, GachaGid, SidTotalTime, GetAttr(player, GachaGid, SidTotalTime) + (uint)drawCount);
-        SetAttr(player, sync, GachaGid, SidDailyTotalTime, GetAttr(player, GachaGid, SidDailyTotalTime) + (uint)drawCount);
         SetAttr(player, sync, GachaGid, baseSid + SidAddTimeItem, (uint)state.ItemCount);
         SetAttr(player, sync, GachaGid, baseSid + SidAddTimeProb, (uint)state.TenCount);
         SetAttr(player, sync, GachaGid, baseSid + SidAddProtectType, (uint)Math.Max(1, state.ProtectType));
@@ -524,7 +590,7 @@ public class Gacha_Launch : ICallGSHandler
     private static bool IsFromPool(GachaPoolItem item, PoolRarityRef target) =>
         item.Rarity == target.Rarity &&
         GameData.GachaPoolData.TryGetValue(target.PoolName, out var pool) &&
-        pool.Any(x => x.ID == item.ID);
+        pool.Contains(item); // Row IDs start at 1 in each individual table.
 
     private static int RollRarity(GachaProbabilityExcel prob)
     {
@@ -595,11 +661,14 @@ public class Gacha_Launch : ICallGSHandler
         return candidates.Last();
     }
 
-    private static string BuildResponse(int nId, List<List<uint>> awards, List<int> tbNew, List<bool> tbTrigger, uint boxCount)
+    private static string BuildResponse(int nId, List<List<uint>> awards, List<int> tbNew, List<bool> tbTrigger,
+        uint boxCount, LocalDrawCounts? local)
     {
         var sb = new StringBuilder();
         sb.Append("{\"nId\":");
         sb.Append(nId);
+        if (local is { } snapshot)
+            sb.Append(",\"tbLocalDraw\":").Append(snapshot.ToJson().ToJsonString());
         sb.Append(",\"tbAwards\":[");
         for (int i = 0; i < awards.Count; i++)
         {
@@ -624,6 +693,15 @@ public class Gacha_Launch : ICallGSHandler
 
 internal sealed class GachaLaunchParam
 {
+    [JsonPropertyName("nLocalGacha")]
+    public uint? LocalVersion { get; set; }
+
+    [JsonPropertyName("nExpectedPool")]
+    public uint? ExpectedPool { get; set; }
+
+    [JsonPropertyName("nExpectedTotal")]
+    public uint? ExpectedTotal { get; set; }
+
     [JsonPropertyName("nId")]
     public int NId { get; set; }
 

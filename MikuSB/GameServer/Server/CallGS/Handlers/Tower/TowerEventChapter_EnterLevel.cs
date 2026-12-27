@@ -1,39 +1,26 @@
 using MikuSB.Data;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using MikuSB.GameServer.Game.Festival;
+using MikuSB.Proto;
+using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Tower;
 
 [CallGSApi("TowerEventChapter_EnterLevel")]
 public class TowerEventChapter_EnterLevel : ICallGSHandler
 {
-    private static readonly Random Random = new();
-
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<TowerEventEnterLevelParam>(param);
-        if (req == null || req.LevelId == 0 || req.TeamId <= 0)
-        {
-            await CallGSRouter.SendScript(connection, "TowerEventChapter_EnterLevel", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
-
-        if (!GameData.TowerEventLevelData.ContainsKey((uint)req.LevelId))
-        {
-            await CallGSRouter.SendScript(connection, "TowerEventChapter_EnterLevel", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
-
-        var rsp = $"{{\"nSeed\":{Random.Next(1, 1_000_000_000)}}}";
-        await CallGSRouter.SendScript(connection, "TowerEventChapter_EnterLevel", rsp);
+        var req = ScriptRequest.Parse(param);
+        var p = new FestivalPlayer(connection.Player!, new NtfSyncPlayer());
+        var response = Start(p, req);
+        await CallGSRouter.SendScript(connection, "TowerEventChapter_EnterLevel", response.ToJsonString());
     }
-}
 
-internal sealed class TowerEventEnterLevelParam
-{
-    [JsonPropertyName("nID")]
-    public int LevelId { get; set; }
-
-    [JsonPropertyName("nTeamID")]
-    public int TeamId { get; set; }
+    internal static JsonObject Start(FestivalPlayer p, JsonObject? req)
+    {
+        var id = req.U("nID");
+        return req.U("nTeamID") is > 0 and <= int.MaxValue && GameData.TowerEventLevelData.ContainsKey(id)
+            ? new JsonObject { ["nSeed"] = p.Begin(TowerActions.EventSlot, id) }
+            : FestivalData.Error();
+    }
 }

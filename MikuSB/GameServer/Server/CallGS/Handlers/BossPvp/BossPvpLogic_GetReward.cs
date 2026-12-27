@@ -7,7 +7,7 @@ public class BossPvpLogic_GetReward : ICallGSHandler
 {
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var response = BossPvpService.HandleGetReward(param);
-        await CallGSRouter.SendScript(connection, "BossPvpLogic_GetReward", System.Text.Json.JsonSerializer.Serialize(response));
+        var (response, sync) = await BossPvpService.HandleGetReward(connection.Player!, param);
+        await CallGSRouter.SendScript(connection, "BossPvpLogic_GetReward", response.ToJsonString(), sync);
     }
 }

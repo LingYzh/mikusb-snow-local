@@ -1,110 +1,87 @@
+using System.Text.Json.Nodes;
 using MikuSB.Data;
-using MikuSB.Database;
-using MikuSB.Enums.Item;
+using MikuSB.Database.Inventory;
+using MikuSB.GameServer.Game.Character;
+using MikuSB.GameServer.Game.Inventory;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Shop;
 
 [CallGSApi("ShopLogic_ConvertGirlPieces")]
-public class ShopLogic_ConvertGirlPieces : ICallGSHandler
+internal sealed class ShopLogic_ConvertGirlPieces : OfflineActionHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    // The shop sends the request, but Item.lua owns the reward popup.
+    internal override string ResponseApi(string api) => "Item_ConvertGirlPieces";
+
+    internal override async Task<(JsonNode Payload, NtfSyncPlayer? Sync)> Execute(
+        PlayerInstance player, string api, JsonNode? args)
     {
-        var requests = JsonSerializer.Deserialize<List<GirlPiecesConvertParam>>(param);
-        if (requests == null || requests.Count == 0)
-        {
-            await CallGSRouter.SendScript(connection, "ShopLogic_ConvertGirlPieces", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
+        if (args is not JsonArray { Count: > 0 } requests || requests.Count > GameData.CardData.Count)
+            return (Error(), null);
 
-        var player = connection.Player!;
-        var consumes = new Dictionary<ulong, uint>();
-        var rewards = new List<IReadOnlyList<uint>>();
-
+        var debits = new Dictionary<BaseGameItemInfo, uint>();
+        var credits = new Dictionary<ulong, uint[]>();
+        var cards = player.CharacterManager.CharacterData.Characters;
         foreach (var request in requests)
         {
-            if (!TryParseGdpl(request.GirlGdpl, 4, out var girl) ||
-                !TryParseGdpl(request.PieceGdpln, 5, out var pieces) ||
-                girl[0] != (uint)ItemTypeEnum.TYPE_CARD ||
-                pieces[0] != (uint)ItemTypeEnum.TYPE_SUPPLIES || pieces[1] != 4 || pieces[4] == 0)
+            if (request is not JsonObject row ||
+                !TryRead(row["sGirlGDPL"], 4, out var girl) || !TryRead(row["sPieceGDPLN"], 5, out var pieces) ||
+                girl[0] != 1 || pieces[0] != 5 || pieces[1] != 4)
+                return (Error(), null);
+
+            var id = GameResourceTemplateId.FromGdpl(girl);
+            var card = cards.FirstOrDefault(c => c.TemplateId == id && c.Expiration == 0);
+            if (card == null || CardBreakCosts.Template(card) is not { } template ||
+                card.Break < CardBreakCosts.Limit(template) ||
+                !template.Pieces.Any(p => p.Count >= 4 && p[0] == pieces[0] && p[1] == pieces[1] &&
+                    p[2] == pieces[2] && p[3] == pieces[3]))
+                return (Error(), null);
+
+            var stack = player.InventoryManager.GetNormalItemByTemplateId(GameResourceTemplateId.FromGdpl(pieces));
+            if (stack == null || InventoryFlags.Protected(stack) || stack.ItemCount < pieces[4] ||
+                stack.Expiration != 0 && stack.Expiration <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||
+                !debits.TryAdd(stack, pieces[4]))
+                return (Error(), null);
+
+            var conversion = Rows("item/pieces_convert").FirstOrDefault(r => Value(r, "Color") == template.Color);
+            if (conversion?["Item"] is not JsonArray { Count: > 0 } outputs) return (Error(), null);
+            foreach (var item in outputs)
             {
-                await SendBadParam(connection);
-                return;
-            }
-
-            var cardCfg = GameData.CardData.Values.FirstOrDefault(x =>
-                x.Genre == girl[0] && x.Detail == girl[1] && x.Particular == girl[2] && x.Level == girl[3]);
-            var character = player.CharacterManager.GetCharacterGDPL(
-                ItemTypeEnum.TYPE_CARD, (int)girl[1], (int)girl[2]);
-            if (cardCfg == null || character == null || character.Break < 4 ||
-                !cardCfg.Pieces.Any(x => x.Count >= 4 &&
-                    x[0] == pieces[0] && x[1] == pieces[1] && x[2] == pieces[2] && x[3] == pieces[3]))
-            {
-                await SendBadParam(connection);
-                return;
-            }
-
-            var templateId = GameResourceTemplateId.FromGdpl(pieces[0], pieces[1], pieces[2], pieces[3]);
-            consumes[templateId] = checked(consumes.GetValueOrDefault(templateId) + pieces[4]);
-
-            // item/pieces_convert.json: colour 5 produces the purple extract;
-            // colours 3/4 produce the blue extract, ten for each fragment.
-            var extractLevel = cardCfg.Color == 5 ? 2u : 1u;
-            rewards.Add([5, 19, 1, extractLevel, checked(pieces[4] * 10)]);
-        }
-
-        foreach (var (templateId, count) in consumes)
-        {
-            var item = player.InventoryManager.InventoryData.Items.Values
-                .FirstOrDefault(x => x.TemplateId == templateId);
-            if (item == null || item.ItemCount < count)
-            {
-                await SendBadParam(connection);
-                return;
+                var reward = Numbers(item);
+                if (reward is not [5, 19, > 0, > 0, > 0]) return (Error(), null);
+                var key = GameResourceTemplateId.FromGdpl(reward);
+                if (!GameData.SuppliesData.TryGetValue(key, out var supply)) return (Error(), null);
+                var have = player.InventoryManager.GetNormalItemByTemplateId(key)?.ItemCount ?? 0;
+                var amount = (ulong)reward[4] * pieces[4] + (credits.GetValueOrDefault(key)?[4] ?? 0);
+                // uw_shop_pieceexchange.lua treats the exact limit as already full.
+                if (have + amount >= InventoryManager.GetSuppliesMaxCount(supply)) return (Error(), null);
+                reward[4] = (uint)amount;
+                credits[key] = reward;
             }
         }
 
         var sync = new NtfSyncPlayer();
-        foreach (var (templateId, count) in consumes)
-            RewardGrant.TryConsumeItem(player, sync, templateId, count);
-        await RewardGrant.GrantManyAsync(player, sync, rewards);
-        RewardGrant.Save(player);
-
-        await CallGSRouter.SendScript(connection, "ShopLogic_ConvertGirlPieces", "{}", sync);
+        using var receipt = new ShopReceipt(player);
+        foreach (var (stack, count) in debits)
+            if (!RewardGrant.TryConsumeItem(player, sync, stack, count)) return (Error(), null);
+        await RewardGrant.GrantManyAsync(player, sync, credits.Values);
+        if (!receipt.Commit()) return (Error(), null);
+        return (new JsonObject { ["tbAward"] = RewardGrant.ToAwardArray(credits.Values) }, sync);
     }
 
-    private static async Task SendBadParam(Connection connection) =>
-        await CallGSRouter.SendScript(connection, "ShopLogic_ConvertGirlPieces", "{\"sErr\":\"error.BadParam\"}");
-
-    private static bool TryParseGdpl(string? raw, int expectedLength, out uint[] values)
+    private static bool TryRead(JsonNode? node, int length, out uint[] values)
     {
         values = [];
-        if (string.IsNullOrWhiteSpace(raw))
-            return false;
-
-        var parts = raw.Split('-', StringSplitOptions.TrimEntries);
-        if (parts.Length != expectedLength)
-            return false;
-
-        values = new uint[expectedLength];
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (!uint.TryParse(parts[i], out values[i]) || values[i] == 0)
+        if (ScriptRequest.Text(node) is not { Length: > 0 and <= 40 } text) return false;
+        var parts = text.Split('-');
+        if (parts.Length != length) return false;
+        values = new uint[length];
+        for (var i = 0; i < length; i++)
+            if (!uint.TryParse(parts[i], out values[i]) || values[i] == 0 || (i < 4 && values[i] > ushort.MaxValue))
                 return false;
-        }
         return true;
     }
-}
-
-internal sealed class GirlPiecesConvertParam
-{
-    [JsonPropertyName("sGirlGDPL")]
-    public string? GirlGdpl { get; set; }
-
-    [JsonPropertyName("sPieceGDPLN")]
-    public string? PieceGdpln { get; set; }
 }

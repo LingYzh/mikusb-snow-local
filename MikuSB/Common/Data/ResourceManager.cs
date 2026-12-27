@@ -27,6 +27,7 @@ public class ResourceManager
             if (res != null) resList.AddRange(res);
         }
 
+        GameData.WeaponParts.Rebuild(GameData.WeaponPartsData.Values, GameData.WeaponData.Values);
         foreach (var cls in resList) cls.AfterAllDone();
     }
 

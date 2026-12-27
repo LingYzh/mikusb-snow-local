@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>单机中心 · 交互原型</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="components.js"></script>
+  <script defer src="center.js"></script>
+  <script defer src="preview.js"></script>
+</head>
+<body>
+  <header class="preview-bar">
+    <span class="sample">交互原型 · 演示数据</span>
+    <nav aria-label="预览方式">
+      <a href="?mode=native" title="默认预览 · 同窗搜索">原生窗口</a>
+      <a href="?mode=wide" title="作者备用视图">宽屏预览</a>
+      <a href="?mode=kit">组件说明</a>
+      <a href="?mode=entry">大厅入口</a>
+    </nav>
+    <select id="fixture" aria-label="演示数据">
+      <option value="default">常规数据</option>
+      <option value="focus-dark">深底输入焦点</option>
+      <option value="focus">白底输入焦点</option>
+      <option value="illustrated">图文详情</option>
+      <option value="plain">无图详情</option>
+      <option value="story">剧情与关联章节</option>
+      <option value="story-plain">无图剧情</option>
+      <option value="recruit">当期招募</option>
+      <option value="search-role">搜索推荐角色</option>
+      <option value="search-weapon">搜索推荐武器</option>
+      <option value="banners">本期卡池</option>
+      <option value="linked-banners">物品关联卡池</option>
+      <option value="members">单个卡池成员</option>
+      <option value="member-source">池内成员来源</option>
+      <option value="pool-open">打开招募示意</option>
+      <option value="inspect">物品详情示意</option>
+      <option value="inspect-extract">提取物详情示意</option>
+      <option value="inspect-long">长名称与返回</option>
+      <option value="recruit-last">招募第 2 页</option>
+      <option value="recruit-empty">无卡池资料</option>
+      <option value="recruit-uncertain">推荐待确认</option>
+      <option value="recruit-many">大量道具</option>
+      <option value="recruit-bonus">附加奖励与数量</option>
+      <option value="bonus-item">完整获得方式</option>
+      <option value="item">招募物品详情</option>
+      <option value="image">查看大图</option>
+      <option value="child">第 36 期子目录</option>
+      <option value="list">单分类列表</option>
+      <option value="reader">长文分页详情</option>
+      <option value="progress">基地总览进度</option>
+      <option value="progress-empty">暂无进度</option>
+      <option value="receipt">本地回执</option>
+      <option value="receipt-last">长回执末页</option>
+      <option value="tools">多页筛选</option>
+      <option value="search">按名称搜索</option>
+      <option value="miss">搜索无匹配</option>
+      <option value="edge">长标题与缺名</option>
+      <option value="empty">没有可见期次</option>
+    </select>
+  </header>
+  <main id="preview"></main>
+  <dialog aria-labelledby="notice-title" id="notice"></dialog>
+  <noscript>请启用 JavaScript 预览本地组件。</noscript>
+</body>
+</html>

@@ -1,52 +1,45 @@
-﻿using MikuSB.Data;
-using MikuSB.Database.Inventory;
+﻿using System.Text.Json.Nodes;
+using MikuSB.Database;
+using MikuSB.Enums.Item;
+using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Girl;
 
 [CallGSApi("GirlSkinParts_Update")]
 public class GirlSkinParts_Update : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<GirlSkinPartsUpdateParam>(param);
-        if (req == null)
-        {
-            await CallGSRouter.SendScript(connection, "GirlSkinParts_Update", "{\"sErr\":\"error.BadParam\"}");
-            return;
-        }
+        var req = ScriptRequest.Parse(param);
         var player = connection.Player!;
-        var data = new List<GameSkinInfo>();
-        foreach(var partId in req.PartsId)
+        var id = ScriptRequest.UInt(req?["nSkinId"]);
+        if (!GirlSkin_Change.Owned(player, id) || req?["tbPartsID"] is not JsonArray { Count: > 0 and <= 10 } parts)
+            return Reject();
+
+        var bag = player.InventoryManager.InventoryData;
+        var skin = bag.Skins[id];
+        var options = SkinPartCatalog.Entries().Where(x => x.Skin == skin.TemplateId).ToArray();
+        var updates = new Dictionary<uint, ulong>();
+        foreach (var entry in parts)
         {
-            var partData = player.InventoryManager.GetNormalItem(partId);
-            if (partData == null) continue;
-
-            var partExcel = GameData.CardSkinPartsData.Values.FirstOrDefault(x => x.TemplateId == partData.TemplateId);
-            if (partExcel == null) continue;
-
-            var skinData = player.InventoryManager.GetSkinItem(req.SkinId);
-            if (skinData == null) continue;
-
-            skinData.PartSlots[partExcel.Detail] = partData.UniqueId;
-            data.Add(skinData);
+            var part = player.InventoryManager.GetNormalItem(ScriptRequest.UInt(entry));
+            if (!PresentationChange.Owns(part, ItemTypeEnum.TYPE_CARD_SKIN_PART)) return Reject();
+            var slot = options.FirstOrDefault(x => x.Part == part!.TemplateId).Slot;
+            if (slot == 0 || !updates.TryAdd(slot, part!.UniqueId)) return Reject();
         }
 
-        var sync = new NtfSyncPlayer 
+        var previous = skin.PartSlots;
+        skin.PartSlots = new(previous);
+        foreach (var (slot, uid) in updates) skin.PartSlots[slot] = uid;
+        if (!DatabaseHelper.TrySaveDatabaseType(bag))
         {
-            Items = { data.Select(x => x.ToProto()) }
-        };
-        await CallGSRouter.SendScript(connection, "GirlSkinParts_Update", "{}", sync);
+            skin.PartSlots = previous;
+            return Reject();
+        }
+        return CallGSRouter.SendScript(connection, nameof(GirlSkinParts_Update), "{}",
+            new NtfSyncPlayer { Items = { skin.ToProto() } });
+
+        Task Reject() => CallGSRouter.SendScript(connection, nameof(GirlSkinParts_Update), """{"sErr":"error.BadParam"}""");
     }
-}
-
-internal sealed class GirlSkinPartsUpdateParam
-{
-    [JsonPropertyName("tbPartsID")]
-    public List<uint> PartsId { get; set; } = [];
-
-    [JsonPropertyName("nSkinId")]
-    public uint SkinId { get; set; }
 }

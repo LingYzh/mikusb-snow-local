@@ -2,6 +2,7 @@ using Google.Protobuf;
 using MikuSB.Database;
 using MikuSB.GameServer.Server.Packet.Send.Friend;
 using MikuSB.Proto;
+using System.Text;
 
 namespace MikuSB.GameServer.Server.Packet.Recv.Login;
 
@@ -11,12 +12,12 @@ public class HandlerReqRename : Handler
     public override async Task OnHandle(Connection connection, byte[] data, ushort seqNo)
     {
         var player = connection.Player;
-        if (player != null)
+        if (player != null && ParseDisplayName(data) is { } name && name != player.Data.Name)
         {
-            var requestedName = ParseDisplayName(data);
-            player.SetDisplayName(requestedName);
-            DatabaseHelper.UpdateInstance(player.Data);
-            await player.OnHeartBeat();
+            var original = player.Data.Name;
+            player.SetDisplayName(name);
+            if (!DatabaseHelper.TrySaveDatabaseType(player.Data))
+                player.Data.Name = original;
         }
 
         await connection.SendPacket(CmdIds.RspRename);
@@ -32,6 +33,7 @@ public class HandlerReqRename : Handler
         try
         {
             var input = new CodedInputStream(data);
+            bool hasString = false;
             while (!input.IsAtEnd)
             {
                 var tag = input.ReadTag();
@@ -40,27 +42,29 @@ public class HandlerReqRename : Handler
 
                 if (WireFormat.GetTagWireType(tag) == WireFormat.WireType.LengthDelimited)
                 {
-                    var value = input.ReadString();
-                    if (!string.IsNullOrWhiteSpace(value))
-                        return value;
+                    var value = input.ReadString().Trim();
+                    hasString = true;
+                    if (value.Length != 0)
+                        return value.Any(char.IsControl) ? null : value;
                 }
                 else
                 {
                     input.SkipLastField();
                 }
             }
+            if (hasString) return null;
         }
-        catch
+        catch (InvalidProtocolBufferException)
         {
             // Fall back to raw UTF-8 payload handling below.
         }
 
         try
         {
-            var rawText = System.Text.Encoding.UTF8.GetString(data).Trim('\0', ' ', '\r', '\n', '\t');
-            return string.IsNullOrWhiteSpace(rawText) ? null : rawText;
+            var rawText = new UTF8Encoding(false, true).GetString(data).Trim('\0', ' ', '\r', '\n', '\t');
+            return string.IsNullOrWhiteSpace(rawText) || rawText.Any(char.IsControl) ? null : rawText;
         }
-        catch
+        catch (DecoderFallbackException)
         {
             return null;
         }

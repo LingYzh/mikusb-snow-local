@@ -8,6 +8,9 @@ using MikuSB.Database.Player;
 using MikuSB.Enums.Item;
 using MikuSB.GameServer.Command;
 using MikuSB.GameServer.Game.Character;
+using MikuSB.GameServer.Game.Community;
+using MikuSB.GameServer.Game.House;
+using MikuSB.GameServer.Game.Activity;
 using MikuSB.GameServer.Game.Inventory;
 using MikuSB.GameServer.Game.Lineup;
 using MikuSB.GameServer.Game.Support;
@@ -20,10 +23,11 @@ using MikuSB.Util.Extensions;
 
 namespace MikuSB.GameServer.Game.Player;
 
-public class PlayerInstance(PlayerGameData data)
+public partial class PlayerInstance(PlayerGameData data)
 {
     #region Property
     public Connection? Connection { get; set; }
+    internal uint SessionDay { get; set; }
 
     public static readonly List<PlayerInstance> _playerInstances = [];
     public int Uid { get; set; }
@@ -42,7 +46,19 @@ public class PlayerInstance(PlayerGameData data)
     #endregion
 
     #region Initializers
-    public PlayerInstance(int uid) : this(new PlayerGameData { Uid = uid })
+    private const uint HouseModeGroup = 10012;
+    private const uint HouseModeSid = 7;
+
+    // Save this choice at creation so a later config change never overwrites earned furniture.
+    internal static PlayerGameData CreateNewData(int uid, bool progressiveHouse)
+    {
+        var player = new PlayerGameData { Uid = uid };
+        if (progressiveHouse)
+            player.Attrs.Add(new PlayerAttr { Gid = HouseModeGroup, Sid = HouseModeSid, Val = 1 });
+        return player;
+    }
+
+    public PlayerInstance(int uid) : this(CreateNewData(uid, ConfigManager.Config.ServerOption.ProgressiveHouseForNewPlayers))
     {
         // new player
         IsNewPlayer = true;
@@ -89,6 +105,7 @@ public class PlayerInstance(PlayerGameData data)
         InventoryManager = new InventoryManager(this);
         LineupManager = new LineupManager(this);
         CharacterManager = new CharacterManager(this);
+        InventoryFlags.RepairNextUniqueUid(this);
 
         await Task.CompletedTask;
     }
@@ -380,6 +397,11 @@ public class PlayerInstance(PlayerGameData data)
     private async ValueTask GrantEligibleWeaponParts()
     {
         var grants = await WeaponPartUnlockService.GrantForEligibleWeaponsAsync(this);
+        var changed = false;
+        foreach (var item in InventoryManager.InventoryData.Items.Values)
+            if (item.ItemType == ItemTypeEnum.TYPE_WEAPON_PART)
+                changed |= WeaponPartUnlockService.RecordOwned(this, item.TemplateId, null);
+        if (changed) DatabaseHelper.MarkDirty(Uid);
         if (grants.Count > 0)
             DatabaseHelper.SaveDatabaseType(InventoryManager.InventoryData);
     }
@@ -395,7 +417,7 @@ public class PlayerInstance(PlayerGameData data)
         {
             var templateId = GameResourceTemplateId.FromGdpl(
                 part.Genre, part.Detail, part.Particular, part.Level);
-            if (levelUnlockParts.Contains(templateId))
+            if (levelUnlockParts.Contains(templateId) || !GameData.WeaponParts.CanGrant(templateId))
                 continue;
 
             await InventoryManager.AddWeaponPartItem(
@@ -455,6 +477,10 @@ public class PlayerInstance(PlayerGameData data)
                 sendPacket: false);
             inventoryChanged |= item != null;
         }
+
+        // Only the full offline wardrobe includes the matching accessory collection.
+        if (!Data.Attrs.Any(x => x.Gid == HouseModeGroup && x.Sid == HouseModeSid && x.Val == 1))
+            inventoryChanged |= await SkinPartCatalog.CompleteOfflineSet(this);
 
         var presentationChanged = ProfilePresentationPolicy.ApplyDefaults(
             Data.ShowItems,
@@ -599,7 +625,7 @@ public class PlayerInstance(PlayerGameData data)
     #region Actions
     public async ValueTask OnHeartBeat()
     {
-        DatabaseHelper.ToSaveUidList.SafeAdd(Uid);
+        DatabaseHelper.MarkDirty(Uid);
         await Task.CompletedTask;
     }
 
@@ -634,7 +660,22 @@ public class PlayerInstance(PlayerGameData data)
 
     public PlayerProfile ToServerFriendProto()
     {
-        return Data.ToProfileProto();
+        var profile = Data.ToProfileProto();
+        for (int slot = 1; slot <= Data.ShowItems.Count; ++slot)
+        {
+            var id = Data.ShowItems[slot - 1];
+            Item? item = null;
+            if (id is > 0 and <= uint.MaxValue)
+            {
+                if (slot is 1 or 2 or 3 or 4 or 7 or 8)
+                    item = CharacterManager?.GetCharacterByGUID((uint)id)?.ToProto();
+                else if (InventoryManager != null)
+                    item = InventoryFlags.Find(InventoryManager.InventoryData, (uint)id)?.ToProto();
+            }
+            profile.ShowItems.Add(item ?? new Item());
+        }
+        profile.ShowAttrs.AddRange(ProfileAttributes.Build(this, publicProfile: true));
+        return profile;
     }
 
     public Proto.Player ToPlayerProto(bool includeSupportCards = true)
@@ -650,22 +691,28 @@ public class PlayerInstance(PlayerGameData data)
             Subchannel = "gm",
             Name = displayName,
             Level = Data.Level,
+            Exp = (uint)Math.Max(0, Data.Exp),
             Sex = Data.Gender,
             Vigor = Data.Vigor,
+            LastVigorTime = this.LastVigorTime,
             Solutions = { LineupManager.LineupData.LineupInfo.Values.Select(x => x.ToProto()) },
             Badges = { InventoryManager.InventoryData.Items.Values.Where(x => x.ItemType == ItemTypeEnum.TYPE_BADGE).Select(x => (ulong)x.UniqueId) }
         };
 
+        var pieceDay = OfflineActivityState.SignDayNow();
+        if (OfflineHouse.PendingPiece(this, pieceDay) is { } pending)
+            proto.FriendPieces[pending.Index] = pending;
+        foreach (var piece in OfflineHouse.PendingLocalPieces(this, pieceDay))
+            proto.FriendPieces[piece.Index] = piece;
         foreach (var chara in CharacterManager.CharacterData.Characters) proto.Items.Add(chara.ToProto());
-        foreach (var item in InventoryManager.InventoryData.Items.Values) proto.Items.Add(item.ToProto());
-        foreach (var skin in InventoryManager.InventoryData.Skins.Values) proto.Items.Add(skin.ToProto());
-        foreach (var weapon in InventoryManager.InventoryData.Weapons.Values) proto.Items.Add(weapon.ToProto());
+        InventoryManager.InventoryData.AddVisibleItems(proto.Items);
         if (includeSupportCards)
         {
             foreach (var card in InventoryManager.InventoryData.SupportCards.Values) proto.Items.Add(card.ToProto());
         }
         foreach (var x in Data.Attrs)
         {
+            if (InventorySync.HideAttribute(x.Gid, x.Sid)) continue;
             uint gid = x.Gid;
             uint sid = x.Sid;
             uint val = x.Val;
@@ -682,7 +729,8 @@ public class PlayerInstance(PlayerGameData data)
 
         foreach (var x in Data.StrAttrs)
         {
-            proto.StrAttrs[ToShiftedAttrKey(x.Gid, x.Sid)] = x.Val;
+            if (x.Gid != OfflineState.ServerGroup)
+                proto.StrAttrs[ToShiftedAttrKey(x.Gid, x.Sid)] = x.Val;
         }
 
         foreach (var (key, value) in BuildMoneySync())
@@ -691,6 +739,8 @@ public class PlayerInstance(PlayerGameData data)
         }
 
         proto.ShowItems.AddRange(Data.ShowItems);
+        proto.ShowAttrs.AddRange(ProfileAttributes.Build(this));
+        CommunityLogin.Fill(this, proto);
 
         return proto;
     }
@@ -763,10 +813,12 @@ public class PlayerInstance(PlayerGameData data)
 
     public void BuildPlayerAttr(bool additional = false)
     {
-        var bootstrapAttrs = BuildLobbyBootstrapAttrs().ToList();
-        if (additional) bootstrapAttrs.AddRange(BuildGirlFurnitureAttrs());
         var existingAttrs = Data.Attrs
             .ToDictionary(x => (x.Gid, x.Sid));
+        var progressiveHouse = existingAttrs.GetValueOrDefault((HouseModeGroup, HouseModeSid))?.Val == 1;
+        var bootstrapAttrs = BuildLobbyBootstrapAttrs(progressiveHouse);
+        if (additional && !progressiveHouse)
+            bootstrapAttrs = bootstrapAttrs.Concat(BuildGirlFurnitureAttrs());
         var seenAttrs = new HashSet<(uint Gid, uint Sid)>();
 
         foreach (var (gid, sid, value) in bootstrapAttrs)
@@ -776,6 +828,11 @@ public class PlayerInstance(PlayerGameData data)
 
             if (existingAttrs.TryGetValue((gid, sid), out var attr))
             {
+                if (gid == 187 && sid == 1 && attr.Val is 1 or 2)
+                    continue; // Keep the explicit choice. The default for a new character remains veteran.
+                // A favor level with zero leftover points can be smaller than the lobby unlock marker.
+                if (gid == 101 && sid is > 0 and <= 2500 && sid % 50 == 0 && attr.Val > 0)
+                    continue;
                 if (attr.Val < value)
                     attr.Val = value;
 
@@ -841,7 +898,7 @@ public class PlayerInstance(PlayerGameData data)
             yield return (101, sid, furnitureUnlockedValue);
     }
 
-    private static IEnumerable<(uint Gid, uint Sid, uint Value)> BuildLobbyBootstrapAttrs()
+    private static IEnumerable<(uint Gid, uint Sid, uint Value)> BuildLobbyBootstrapAttrs(bool progressiveHouse)
     {
         // GuideLogic uses group 4. Value 999 is safely above every configured step count,
         // so the client treats these guides as already completed.
@@ -905,7 +962,7 @@ public class PlayerInstance(PlayerGameData data)
         }
 
         for (uint favor = 0; favor <= 50; favor++)
-            yield return (101, favor * 50, 500);
+            yield return (101, favor * 50, progressiveHouse ? 1u : 500u);
 
         // Main Scene 0 mean default scene
         yield return (132, 1, 0);

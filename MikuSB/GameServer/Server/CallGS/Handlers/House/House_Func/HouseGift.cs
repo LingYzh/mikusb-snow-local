@@ -1,6 +1,9 @@
 using MikuSB.Data;
+using MikuSB.GameServer.Game.House;
+using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
+using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.House;
 
@@ -13,32 +16,66 @@ public class GiveGiftToArea : IHouseFuncHandler
 {
     public async Task Handle(Connection connection, string param)
     {
-        var root = HouseJson.ParseObject(param);
-        if (root == null)
+        if (HouseJson.ParseObject(param) is not { } request)
             return;
-
-        var giftId = (uint)Math.Max(
-            HouseJson.NumField(root, "GiftId"),
-            Math.Max(HouseJson.NumField(root, "nGiftId"),
-                Math.Max(HouseJson.NumField(root, "nGiftID"), HouseJson.NumField(root, "nId"))));
-        var sync = new NtfSyncPlayer();
         var player = connection.Player!;
-
-        if (giftId > 0 && GameData.GiftExchangeData.TryGetValue(giftId, out var gift) && gift.ShopBan == 0)
-        {
-            foreach (var cost in gift.NeedItems)
-                RewardGrant.TryConsume(player, sync, cost);
-
-            if (gift.NeedMoney > 0)
-                RewardGrant.TryConsumeCash(player, sync, 1, gift.NeedMoney);
-
-            var reward = gift.Gift.ToList();
-            while (reward.Count < 5)
-                reward.Add(1);
-            await RewardGrant.GrantAsync(player, sync, reward);
+        var sync = new NtfSyncPlayer();
+        var reply = await Process(player, request, sync);
+        if (sync.Items.Count > 0)
             RewardGrant.Save(player);
+        await CallGSRouter.SendScript(connection, "House_Request", reply, sync);
+    }
+
+    internal static async Task<string> Process(PlayerInstance player, JsonObject request, NtfSyncPlayer sync)
+    {
+        var name = request["FuncName"]?.GetValue<string>() ?? "";
+        var house = new OfflineHouse(player, sync);
+        if (name is "GiveGiftToArea" or "GiveGift")
+        {
+            var area = HouseJson.UInt(request["AreaId"], uint.MaxValue);
+            var received = house.Give(area, ParseGifts(request["tbGDPLN"]));
+            if (received.Count == 0)
+                return HouseRequestScript.Reply(name, false, new JsonObject { ["AddFurList"] = new JsonArray() });
+            var list = new JsonArray();
+            foreach (var furniture in received)
+                list.Add(furniture);
+            var response = new JsonObject { ["AreaId"] = area, ["GiftId"] = received[0], ["AddFurList"] = list };
+            if (area is > 0 and <= 50)
+                response["GirlId"] = area;
+            HouseRequestScript.AddFavorFields(response, house);
+            return HouseRequestScript.Reply(name, true, response);
         }
 
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Synthesize(root), sync);
+        var id = HouseJson.UInt(request["GiftId"] ?? request["nGiftId"] ?? request["nGiftID"] ?? request["nId"]);
+        var offer = request.ContainsKey("Index")
+            ? GameData.GiftExchangeByIndex.GetValueOrDefault(HouseJson.UInt(request["Index"]))
+            : GameData.GiftExchangeData.GetValueOrDefault(id);
+        var gold = request["UseGold"] is JsonValue value && value.TryGetValue<bool>(out var flag)
+            ? flag : HouseJson.UInt(request["UseGold"]) == 1;
+        var award = await house.Exchange(offer, gold, DateTimeOffset.UtcNow);
+        return HouseRequestScript.Reply(name, award.Length > 0, new JsonObject
+        {
+            ["Index"] = offer?.Index ?? 0, ["GiftId"] = offer?.GiftId ?? 0,
+            ["Award"] = RewardGrant.ToAwardArray(award.Length > 0 ? [award] : [])
+        });
+    }
+
+    private static List<uint[]> ParseGifts(JsonNode? input)
+    {
+        if (input is not JsonArray { Count: > 0 } rows)
+            return [];
+        if (rows[0] is not JsonArray)
+            return [ParseItem(rows)];
+        var items = new List<uint[]>();
+        foreach (var node in rows)
+        {
+            if (node is not JsonArray row)
+                return [];
+            items.Add(ParseItem(row));
+        }
+        return items;
+
+        static uint[] ParseItem(JsonArray row) => row.Count != 5 ? [] :
+            row.Select(field => HouseJson.UInt(field, uint.MaxValue)).ToArray();
     }
 }

@@ -14,9 +14,10 @@ public class ConfigContainer
 
 public class HttpServerConfig
 {
-    public string BindAddress { get; set; } = "0.0.0.0";
+    public string BindAddress { get; set; } = "127.0.0.1";
     public string PublicAddress { get; set; } = "127.0.0.1";
-    public int Port { get; set; } = 21500;
+    public int Port { get; set; } = LocalEndpoint.DefaultHttpPort;
+    public int HttpsPort { get; set; } = LocalEndpoint.DefaultLoginPort;
     public bool EnableLog { get; set; } = false;
 
     public string GetDisplayAddress()
@@ -32,9 +33,10 @@ public class HttpServerConfig
 
 public class GameServerConfig
 {
-    public string BindAddress { get; set; } = "0.0.0.0";
+    public string BindAddress { get; set; } = "127.0.0.1";
     public string PublicAddress { get; set; } = "127.0.0.1";
-    public int Port { get; set; } = 21000;
+    public int Port { get; set; } = LocalEndpoint.DefaultGamePort;
+    public bool AutoPort { get; set; } = true;
     public int KcpAliveMs { get; set; } = 45000;
     public string DatabaseName { get; set; } = "Miku.db";
     public string GameServerId { get; set; } = "MikuSB";
@@ -63,6 +65,7 @@ public class ServerOption
     public ServerProfile ServerProfile { get; set; } = new();
     public bool EnableGmMenu { get; set; } = false;
     public bool AutoCreateUser { get; set; } = true;
+    public bool ProgressiveHouseForNewPlayers { get; set; }
     public bool SavePersonalDebugFile { get; set; } = false;
     public bool AutoSendResponseWhenNoHandler { get; set; } = true;
 #if DEBUG
@@ -87,7 +90,7 @@ public class ServerProfile
 public class ProxyOptions
 {
     public bool Enabled { get; set; } = true;
-    public int Port { get; set; } = 18888;
+    public int Port { get; set; } = LocalEndpoint.DefaultProxyPort;
 }
 
 public class LoaderOptions
@@ -96,4 +99,5 @@ public class LoaderOptions
     public string[] PatchPaths { get; set; } = [@"Patch\MikuSB-Patch.dll"];
     public string[] Arguments { get; set; } = ["-FeatureLevelES31", "-channelid=seasun", "-NoSplash"];
     public bool SetAllProxy { get; set; } = true;
+    public bool UseLocalLoginProxy { get; set; } = true;
 }

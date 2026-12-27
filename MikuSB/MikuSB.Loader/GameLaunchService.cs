@@ -3,6 +3,8 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using MikuSB.Util;
+using MikuSB.Configuration;
+using System.Globalization;
 
 namespace MikuSB.Loader;
 
@@ -10,9 +12,16 @@ public static class GameLaunchService
 {
     public static int Launch(params string[] extraGameArguments)
     {
-        ConfigManager.LoadConfig();
+        var session = LocalEndpoint.RequireReadyAsync(AppContext.BaseDirectory).GetAwaiter().GetResult();
+        return Launch(session, extraGameArguments);
+    }
+
+    public static int Launch(LocalEndpoint session, params string[] extraGameArguments)
+    {
         PatchDownloadService.EnsurePatchPresent();
-        var options = LaunchOptions.FromConfig(extraGameArguments);
+        var options = LaunchOptions.FromConfig(session, extraGameArguments);
+        if (options.UseLocalLoginProxy)
+            LocalLogin.CheckAsync(session).GetAwaiter().GetResult();
         return Launch(options);
     }
 
@@ -289,10 +298,11 @@ public sealed class LaunchOptions
     public string? WorkingDirectory { get; init; }
     public required IReadOnlyList<string> GameArguments { get; init; }
     public required IReadOnlyDictionary<string, string> EnvironmentVariables { get; init; }
+    public bool UseLocalLoginProxy { get; init; }
 
-    public static LaunchOptions FromConfig(IEnumerable<string>? extraGameArguments = null)
+    public static LaunchOptions FromConfig(LocalEndpoint session, IEnumerable<string>? extraGameArguments = null)
     {
-        var config = ConfigManager.Config;
+        var config = ConfigManager.ReadConfig();
         var serverBaseDirectory = AppContext.BaseDirectory;
         var gamePath = ResolvePath(config.Loader.GamePath, AppContext.BaseDirectory);
         var patchPaths = ResolvePatchPaths(config.Loader.PatchPaths, serverBaseDirectory);
@@ -300,13 +310,26 @@ public sealed class LaunchOptions
         if (extraGameArguments is not null)
             gameArgs.AddRange(extraGameArguments.Where(x => !string.IsNullOrWhiteSpace(x)));
         gameArgs = EnsureUserDirArgument(gameArgs, serverBaseDirectory);
-        PersistResolvedArgumentsIfChanged(config, gameArgs);
 
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (config.Loader.SetAllProxy && config.Proxy.Enabled)
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            env["ALL_PROXY"] = $"socks5h://127.0.0.1:{config.Proxy.Port}";
-            env["all_proxy"] = $"socks5h://127.0.0.1:{config.Proxy.Port}";
+            [LocalEndpoint.GameVariable] = session.GamePort.ToString(CultureInfo.InvariantCulture),
+            [LocalEndpoint.HttpsVariable] = session.HttpsPort.ToString(CultureInfo.InvariantCulture),
+            [LocalEndpoint.HttpVariable] = session.HttpPort.ToString(CultureInfo.InvariantCulture),
+            [LocalEndpoint.ProxyVariable] = session.ProxyPort.ToString(CultureInfo.InvariantCulture)
+        };
+        var localProxy = $"socks5h://127.0.0.1:{session.ProxyPort}";
+        var loginProxy = config.Loader.UseLocalLoginProxy && session.ProxyPort != 0;
+        if (loginProxy)
+        {
+            // UE's HTTP module may explicitly disable curl's environment proxy.
+            // Keep the engine setting in this launch only, including after a port change.
+            gameArgs.RemoveAll(arg => arg.StartsWith("-httpproxy=", StringComparison.OrdinalIgnoreCase));
+            gameArgs.Add("-httpproxy=" + localProxy);
+        }
+        if (config.Loader.SetAllProxy && session.ProxyPort != 0)
+        {
+            env["ALL_PROXY"] = localProxy;
             env["HTTP_PROXY"] = "";
             env["HTTPS_PROXY"] = "";
             env["http_proxy"] = "";
@@ -336,6 +359,7 @@ public sealed class LaunchOptions
             PatchPaths = patchPaths,
             WorkingDirectory = Path.GetFullPath(workingDirectory),
             GameArguments = gameArgs,
+            UseLocalLoginProxy = loginProxy,
             EnvironmentVariables = env
         };
     }
@@ -353,16 +377,6 @@ public sealed class LaunchOptions
             gameArgs.Add(userDirArgument);
 
         return gameArgs;
-    }
-
-    private static void PersistResolvedArgumentsIfChanged(Configuration.ConfigContainer config, List<string> gameArgs)
-    {
-        var currentArgs = config.Loader.Arguments ?? [];
-        if (currentArgs.SequenceEqual(gameArgs, StringComparer.Ordinal))
-            return;
-
-        config.Loader.Arguments = gameArgs.ToArray();
-        ConfigManager.SaveConfig();
     }
 
     private static string? ResolvePath(string? value, string baseDirectory)

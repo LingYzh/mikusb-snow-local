@@ -9,6 +9,8 @@ public class IbGoodsExcel : ExcelResource
     [JsonProperty("GoodsId")] private JToken? GoodsIdRaw { get; set; }
     [JsonProperty("Type")] private JToken? TypeRaw { get; set; }
     [JsonProperty("PreId")] private JToken? PreIdRaw { get; set; }
+    [JsonProperty("DIYItem")] private JToken? DiyItemRaw { get; set; }
+    [JsonIgnore] public uint DiyItem => ReadUInt(DiyItemRaw);
     [JsonProperty("LimitTimes")] private JToken? LimitTimesRaw { get; set; }
     [JsonProperty("Item")] private JToken? ItemRaw { get; set; }
     [JsonProperty("Cost")] private JToken? CostRaw { get; set; }

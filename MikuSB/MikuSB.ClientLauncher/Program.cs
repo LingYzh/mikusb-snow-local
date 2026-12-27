@@ -1,5 +1,5 @@
 using MikuSB.Loader;
-using MikuSB.Util;
+using MikuSB.Configuration;
 
 Console.Title = "尘白禁区 - 离线客户端启动器";
 Console.ForegroundColor = ConsoleColor.Cyan;
@@ -10,9 +10,11 @@ Console.ResetColor();
 
 try
 {
-    Console.WriteLine("[1/2] 正在读取服务端配置与补丁文件...");
-    Console.WriteLine("[2/2] 正在启动客户端进程并挂钩本地服务端...");
-    var pid = GameLaunchService.Launch(args);
+    Console.WriteLine("[1/2] 正在读取本地服务端会话...");
+    var session = await LocalEndpoint.RequireReadyAsync(AppContext.BaseDirectory);
+    Console.WriteLine($"游戏 {session.GamePort}  ·  登录 {session.HttpsPort}  ·  HTTP {session.HttpPort}  ·  代理 {session.ProxyPort}");
+    Console.WriteLine("[2/2] 正在检查本地连接并启动客户端...");
+    var pid = GameLaunchService.Launch(session, args);
     Console.ForegroundColor = ConsoleColor.Green;
     Console.WriteLine($"\n[成功] 游戏客户端启动成功！(进程 ID: {pid})");
     Console.WriteLine("请在游戏登录界面输入任意账号/邮箱直接进入！");
@@ -29,5 +31,6 @@ catch (Exception ex)
     Console.WriteLine("2. 请检查 Config/Config.json 中的 GamePath 路径是否正确");
     Console.WriteLine("3. 请检查 Patch/MikuSB-Patch.dll 是否被安全软件拦截");
     Console.WriteLine("\n按任意键退出...");
-    Console.ReadKey();
+    if (!Console.IsInputRedirected) Console.ReadKey();
+    Environment.ExitCode = 1;
 }

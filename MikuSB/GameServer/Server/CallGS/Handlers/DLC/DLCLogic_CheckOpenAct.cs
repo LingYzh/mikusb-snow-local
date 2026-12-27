@@ -1,112 +1,41 @@
-using MikuSB.Data;
-using MikuSB.Data.Excel;
-using MikuSB.Database.Player;
-using MikuSB.GameServer.Game.Player;
+using System.Text.Json;
+using MikuSB.GameServer.Game.Activity;
 using MikuSB.Proto;
-using System.Globalization;
-using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.DLC;
 
 [CallGSApi("DLCLogic_CheckOpenAct")]
-public class DLCLogic_CheckOpenAct : ICallGSHandler
+public sealed class DLCLogic_CheckOpenAct : ICallGSHandler
 {
-    private const uint GroupId = 15;
-    private const uint ActIdSid = 1;
-
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var now = DateTime.Now;
-        var act = ResolveCurrent(GameData.DlcActivityData.Values, now);
-        if (act == null)
-        {
-            await CallGSRouter.SendScript(connection, "DLCLogic_CheckOpenAct", "{\"bOpen\":false}");
-            return;
-        }
-
-        var player = connection.Player!;
         var sync = new NtfSyncPlayer();
-        SetAttr(player, ActIdSid, act.Id, sync);
+        var id = TryRequest(param, out var choice)
+            ? OfflineDlcHistory.Open(connection.Player!, choice, sync) : 0;
+        if (id == 0)
+            return CallGSRouter.SendScript(connection, "DLCLogic_CheckOpenAct", """{"bOpen":false}""");
 
-        var response = new JsonObject
+        var response = new
         {
-            ["bOpen"] = true,
-            ["nId"] = act.Id,
-            ["nStartTime"] = ToUnixSeconds(ParseConfigTime(act.EnterStartTime)),
-            ["nEndTime"] = ToUnixSeconds(ParseConfigTime(act.CloseEndTime))
+            bOpen = true, nId = id, nRequested = choice,
+            nStartTime = OfflineActivityState.StartUnix, nEndTime = OfflineDlcHistory.EndUnix,
+            nEnterStartTime = OfflineActivityState.StartUnix, nCloseEndTime = OfflineDlcHistory.EndUnix
         };
-
-        await CallGSRouter.SendScript(connection, "DLCLogic_CheckOpenAct", response.ToJsonString(), sync);
+        return CallGSRouter.SendScript(connection, "DLCLogic_CheckOpenAct", JsonSerializer.Serialize(response), sync);
     }
 
-    private static DlcActivityExcel? ResolveCurrent(IEnumerable<DlcActivityExcel> configs, DateTime now)
+    // Preserve the original no-argument CallGS. Only nDlcId selects a season.
+    private static bool TryRequest(string param, out uint? choice)
     {
-        var parsed = configs
-            .Select(x => new
-            {
-                Config = x,
-                Start = ParseConfigTime(x.EnterStartTime),
-                End = ParseConfigTime(x.CloseEndTime)
-            })
-            .Where(x => x.Start.HasValue && x.End.HasValue)
-            .OrderBy(x => x.Start)
-            .ToList();
-
-        var current = parsed.FirstOrDefault(x => x.Start <= now && now < x.End);
-        if (current != null)
-            return current.Config;
-
-        var latestStarted = parsed.LastOrDefault(x => x.Start <= now && x.End > x.Start);
-        return latestStarted?.Config;
-    }
-
-    private static DateTime? ParseConfigTime(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        var normalized = raw.Trim().Trim('[', ']');
-        if (normalized.Length != 12)
-            return null;
-
-        return DateTime.TryParseExact(
-            normalized,
-            "yyyyMMddHHmm",
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.None,
-            out var value)
-            ? value
-            : null;
-    }
-
-    private static long ToUnixSeconds(DateTime? value)
-    {
-        return value.HasValue ? new DateTimeOffset(value.Value).ToUnixTimeSeconds() : 0L;
-    }
-
-    private static void SetAttr(PlayerInstance player, uint sid, uint value, NtfSyncPlayer sync)
-    {
-        var attr = GetOrCreateAttr(player, sid);
-        if (attr.Val != value)
-        {
-            attr.Val = value;
-            sync.Custom[player.ToPackedAttrKey(GroupId, sid)] = value;
-            sync.Custom[player.ToShiftedAttrKey(GroupId, sid)] = value;
-        }
-    }
-
-    private static PlayerAttr GetOrCreateAttr(PlayerInstance player, uint sid)
-    {
-        var attr = player.Data.Attrs.FirstOrDefault(x => x.Gid == GroupId && x.Sid == sid);
-        if (attr != null)
-            return attr;
-
-        attr = new PlayerAttr
-        {
-            Gid = GroupId,
-            Sid = sid
-        };
-        player.Data.Attrs.Add(attr);
-        return attr;
+        choice = null;
+        if (string.IsNullOrWhiteSpace(param)) return true;
+        var data = ActivityRequestParser.ReadRequest(param);
+        if (data.ValueKind == JsonValueKind.Array) return data.GetArrayLength() == 0;
+        if (data.ValueKind != JsonValueKind.Object) return false;
+        if (!data.EnumerateObject().Any()) return true;
+        if (!data.TryGetProperty("nDlcId", out var id) || data.EnumerateObject().Count() != 1 ||
+            id.ValueKind != JsonValueKind.Number || !id.TryGetUInt32(out var value)) return false;
+        choice = value;
+        return true;
     }
 }

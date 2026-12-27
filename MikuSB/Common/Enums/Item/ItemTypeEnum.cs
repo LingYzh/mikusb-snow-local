@@ -23,6 +23,8 @@ public enum ItemTypeEnum
     TYPE_MANIFESTATION = 19, //角色皮肤互动场景道具
     TYPE_CARD_SKIN_PART = 20, //角色皮肤部件
     TYPE_MAIN_SCENE = 21, //主界面场景道具
+    TYPE_HOUSE_PHOTO = 22, // 摄影棚道具
+    TYPE_HOUSE_COMMON_PHOTO = 23, // 通用摄影棚道具
     TYPE_AR = 24, //AR道具
     TYPE_CALL = 25, //电话陪伴道具
 }

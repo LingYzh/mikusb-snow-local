@@ -14,46 +14,29 @@ public class SocketListener
 
     public static Type BaseConnection { get; set; } = typeof(SocketConnection);
 
-    private static int PORT => ConfigManager.Config.GameServer.Port;
-
     private static long _nextId = 0;
-
-    private static IEnumerable<int> GetListenPorts()
-    {
-        var ports = new HashSet<int> { PORT, 5200, 5100, 5201, 21000, 21001 };
-        foreach (var port in ports)
-            yield return port;
-    }
 
     public static void StartListener()
     {
         if (ServerSockets.Count > 0)
             throw new InvalidOperationException("SocketListener already started.");
 
-        var bindAddress = IPAddress.Parse(ConfigManager.Config.GameServer.BindAddress);
-        foreach (var port in GetListenPorts())
-        {
-            try
-            {
-                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                socket.Bind(new IPEndPoint(bindAddress, port));
-                socket.Listen(100);
-                ServerSockets.Add(socket);
-                Logger.Info(I18NManager.Translate("Server.ServerInfo.ServerRunning",
-                    I18NManager.Translate("Word.Game"),
-                    $"{ConfigManager.Config.GameServer.PublicAddress}:{port}"));
-                var captured = socket;
-                _ = Task.Run(() => AcceptLoop(captured));
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn($"Failed to listen on {bindAddress}:{port}: {ex.Message}");
-            }
-        }
+        var cfg = ConfigManager.Config;
+        var game = cfg.GameServer;
+        var preferred = game.Port;
+        var primary = GamePortBinding.Start(game, cfg.HttpServer.Port, cfg.Proxy.Port, cfg.HttpServer.HttpsPort);
+        if (game.Port != preferred)
+            Logger.Warn($"Game port {preferred} unavailable. Using {game.Port} for this session.");
+        Register(primary);
+    }
 
-        if (ServerSockets.Count == 0)
-            throw new InvalidOperationException("GameServer failed to bind any TCP port.");
+    private static void Register(Socket socket)
+    {
+        var port = ((IPEndPoint)socket.LocalEndPoint!).Port;
+        ServerSockets.Add(socket);
+        Logger.Info(I18NManager.Translate("Server.ServerInfo.ServerRunning",
+            I18NManager.Translate("Word.Game"), $"{ConfigManager.Config.GameServer.PublicAddress}:{port}"));
+        _ = Task.Run(() => AcceptLoop(socket));
     }
 
     private static async Task AcceptLoop(Socket serverSocket)

@@ -7,6 +7,7 @@ public class ClimbTowerLevelOrderExcel : ExcelResource
 {
     [JsonProperty("ID")] public uint ID { get; set; }
     [JsonProperty("LevelID")] public uint LevelID { get; set; }
+    [JsonProperty("Reset")] public uint? Reset { get; set; }
 
     public override uint GetId() => ID;
 

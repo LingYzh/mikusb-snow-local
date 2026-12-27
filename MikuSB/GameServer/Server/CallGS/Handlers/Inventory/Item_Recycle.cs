@@ -1,12 +1,15 @@
+using System.Text.Json.Nodes;
 using MikuSB.Data;
 using MikuSB.Data.Excel;
 using MikuSB.Database;
 using MikuSB.Database.Inventory;
 using MikuSB.Enums.Item;
+using MikuSB.GameServer.Game.Inventory;
+using MikuSB.GameServer.Game.Reward;
+using MikuSB.GameServer.Game.Support;
 using MikuSB.Proto;
 using Newtonsoft.Json.Linq;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Inventory;
 
@@ -15,102 +18,165 @@ public class Item_Recycle : ICallGSHandler
 {
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
+        const string missing = "error.Recycle.ItemNotExists", invalid = "error.Recycle.ItemCanNotRecycle";
+        // Item_Recycle in Item.lua treats any nonempty object as a reward list.
+        Task Fail(string key) => CallGSRouter.RejectSupportRequest(connection, key);
         var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<ItemRecycleParam>(param);
-        if (req?.TbItems == null || req.TbItems.Count == 0)
+        var manager = player.InventoryManager;
+        var bag = manager.InventoryData;
+        if (ScriptRequest.Parse(param)?["tbItems"] is not JsonArray { Count: > 0 } ids ||
+            ids.Count > bag.Items.Count + bag.Weapons.Count + bag.SupportCards.Count)
         {
-            await CallGSRouter.SendScript(connection, "Item_Recycle", "{\"sErr\":\"error.BadParam\"}");
+            await Fail(invalid);
             return;
         }
 
         var config = RecycleConfig.Load();
-
-        var itemsToRecycle = new List<(BaseGameItemInfo Item, int RecycleId)>();
-        foreach (var uniqueId in req.TbItems)
+        var removed = new Dictionary<uint, BaseGameItemInfo>();
+        var gains = new Dictionary<ulong, uint[]>();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        HashSet<uint>? formation = null;
+        foreach (var node in ids)
         {
-            BaseGameItemInfo? item = player.InventoryManager.GetWeaponItem((uint)uniqueId)
-                ?? (BaseGameItemInfo?)player.InventoryManager.GetSupportCardItem((uint)uniqueId);
-
-            if (item == null)
+            var id = ScriptRequest.UInt(node);
+            var item = InventoryFlags.Find(bag, id);
+            if (id == 0 || item == null || item.UniqueId != id || item.ItemCount != 1 ||
+                !removed.TryAdd(id, item) || InventoryFlags.Protected(item) ||
+                InventoryExpiry.Expired(item, now) || InventoryFlags.Equipped(player, id) ||
+                item is GameSupportCardInfo card && (SupportAffixStateService.HasAffix(card, 4) ||
+                    SupportAffixStateService.HasAffix(card, 5)))
             {
-                await CallGSRouter.SendScript(connection, "Item_Recycle", "{\"sErr\":\"error.Recycle.ItemNotExists\"}");
+                await Fail(missing);
                 return;
             }
 
-            var recycleId = GetRecycleId(item);
-            if (recycleId <= 0 || !config.HasConfig(recycleId))
+            var recipe = GetRecycleId(item);
+            if (recipe <= 0 || !config.HasConfig(recipe))
             {
-                await CallGSRouter.SendScript(connection, "Item_Recycle", "{\"sErr\":\"error.Recycle.ItemCanNotRecycle\"}");
+                await Fail(invalid);
                 return;
             }
-
-            itemsToRecycle.Add((item, recycleId));
-        }
-
-        var sync = new NtfSyncPlayer();
-
-        foreach (var (item, recycleId) in itemsToRecycle)
-        {
-            var rewards = config.CalcRewards(item, recycleId);
+            var rewards = config.CalcRewards(item, recipe);
+            if (item.ItemType == ItemTypeEnum.TYPE_MONSTER_CARD)
+            {
+                if (formation == null)
+                {
+                    var raw = player.Data.StrAttrs.FirstOrDefault(a => a.Gid == 57 && a.Sid == 1)?.Val;
+                    if (string.IsNullOrWhiteSpace(raw)) formation = [];
+                    else if (ScriptRequest.ParseNode(raw) is JsonArray team)
+                        formation = Numbers(team).ToHashSet();
+                    else
+                    {
+                        await Fail(invalid);
+                        return;
+                    }
+                }
+                if (formation.Contains(id))
+                {
+                    await Fail(invalid);
+                    return;
+                }
+                AddSkillReturns(item, rewards);
+            }
+            if (rewards.Count == 0)
+            {
+                await Fail(invalid);
+                return;
+            }
             foreach (var reward in rewards)
-                await GrantRewardAsync(player, sync, reward);
-
-            RemoveItem(player.InventoryManager.InventoryData, item, sync);
+            {
+                if (reward is not [5, > 0, > 0, > 0, > 0])
+                {
+                    await Fail(invalid);
+                    return;
+                }
+                var key = GameResourceTemplateId.FromGdpl(reward);
+                var combined = (ulong)(gains.GetValueOrDefault(key)?[4] ?? 0) + reward[4];
+                if (!GameData.SuppliesData.TryGetValue(key, out var supply) ||
+                    combined > InventoryManager.GetSuppliesMaxCount(supply))
+                {
+                    await Fail(invalid);
+                    return;
+                }
+                gains[key] = [reward[0], reward[1], reward[2], reward[3], (uint)combined];
+            }
         }
 
-        DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
-
-        await CallGSRouter.SendScript(connection, "Item_Recycle", "{}", sync);
+        // Check the whole batch before removing anything. The generic add helper clips at the cap.
+        foreach (var (key, row) in gains)
+        {
+            var have = manager.GetNormalItemByTemplateId(key)?.ItemCount ?? 0;
+            if ((ulong)have + row[4] > InventoryManager.GetSuppliesMaxCount(GameData.SuppliesData[key]))
+            {
+                await Fail(invalid);
+                return;
+            }
+        }
+        var sync = new NtfSyncPlayer();
+        var cursor = bag.NextUniqueUid;
+        InventoryFlags.RepairNextUniqueUid(player);
+        var grants = new List<(BaseGameItemInfo Item, uint Added)>();
+        foreach (var (key, row) in gains)
+        {
+            var grant = (await manager.AddSuppliesItem(GameData.SuppliesData[key], row[4], sendPacket: false))!;
+            grants.Add((grant, row[4]));
+            sync.Items.Add(grant.ToProto());
+        }
+        foreach (var (id, item) in removed)
+        {
+            var proto = item.ToProto();
+            proto.Count = 0;
+            sync.Items.Add(proto);
+            if (item is GameWeaponInfo) bag.Weapons.Remove(id);
+            else if (item is GameSupportCardInfo) bag.SupportCards.Remove(id);
+            else bag.Items.Remove(id);
+        }
+        if (!DatabaseHelper.TrySaveDatabaseType(bag))
+        {
+            foreach (var (id, item) in removed)
+            {
+                if (item is GameWeaponInfo gun) bag.Weapons[id] = gun;
+                else if (item is GameSupportCardInfo support) bag.SupportCards[id] = support;
+                else bag.Items[id] = item;
+            }
+            foreach (var (item, added) in grants)
+            {
+                item.ItemCount -= added;
+                if (item.ItemCount == 0) bag.Items.Remove(item.UniqueId);
+            }
+            bag.NextUniqueUid = cursor;
+            await Fail(invalid);
+            return;
+        }
+        await CallGSRouter.SendScript(connection, "Item_Recycle", RewardGrant.ToAwardArray(gains.Values).ToJsonString(), sync);
     }
 
     private static int GetRecycleId(BaseGameItemInfo item)
     {
-        if (item.ItemType == ItemTypeEnum.TYPE_WEAPON)
-        {
-            var t = GameData.WeaponData.Values.FirstOrDefault(x =>
-                GameResourceTemplateId.FromGdpl(x.Genre, x.Detail, x.Particular, x.Level) == item.TemplateId);
-            return t?.RecycleID ?? 0;
-        }
-        if (item.ItemType == ItemTypeEnum.TYPE_SUPPORT)
-        {
-            var t = GameData.SupportCardData.FirstOrDefault(x => x.TemplateId == item.TemplateId);
-            return t?.RecycleID ?? 0;
-        }
-        return 0;
+        if (item is GameWeaponInfo gun)
+            return Weapon.WeaponSettings.Template(gun)?.RecycleID ?? 0;
+        if (item is GameSupportCardInfo)
+            return GameData.SupportCardData.FirstOrDefault(x => x.TemplateId == item.TemplateId)?.RecycleID ?? 0;
+        if (item.ItemType != ItemTypeEnum.TYPE_MONSTER_CARD || !GameData.MonsterCardData.ContainsKey(item.TemplateId))
+            return 0;
+        var row = Rows("item/templates/monster_card").FirstOrDefault(r =>
+            GameResourceTemplateId.FromGdpl(Value(r, "Genre"), Value(r, "Detail"), Value(r, "Particular"), Value(r, "Level")) == item.TemplateId);
+        return (int)Value(row, "RecycleID");
     }
 
-    private static void RemoveItem(InventoryData inventory, BaseGameItemInfo item, NtfSyncPlayer sync)
+    // VirCapture skill slots 4..6 are stored as key and level pairs.
+    private static void AddSkillReturns(BaseGameItemInfo item, List<IReadOnlyList<uint>> rewards)
     {
-        var removed = item.ToProto();
-        removed.Count = 0;
-        sync.Items.Add(removed);
-
-        if (item.ItemType == ItemTypeEnum.TYPE_WEAPON)
-            inventory.Weapons.Remove(item.UniqueId);
-        else
-            inventory.SupportCards.Remove(item.UniqueId);
-    }
-
-    private static async Task GrantRewardAsync(GameServer.Game.Player.PlayerInstance player, NtfSyncPlayer sync, IReadOnlyList<uint> reward)
-    {
-        if (reward.Count < 5) return;
-
-        var itemType = (ItemTypeEnum)reward[0];
-        var detail = reward[1];
-        var particular = reward[2];
-        var level = reward[3];
-        var count = Math.Max(1u, reward[4]);
-
-        switch (itemType)
+        if (item.MonsterAffixes is not { Count: 18 } affixes) return;
+        for (var i = 6; i <= 10; i += 2)
         {
-            case ItemTypeEnum.TYPE_SUPPLIES:
-            {
-                var templateId = GameResourceTemplateId.FromGdpl(reward[0], detail, particular, level);
-                if (!GameData.SuppliesData.TryGetValue(templateId, out var supplies)) break;
-                var item = await player.InventoryManager.AddSuppliesItem(supplies, count, sendPacket: false);
-                if (item != null) sync.Items.Add(item.ToProto());
-                break;
-            }
+            var skill = affixes[i];
+            var level = affixes[i + 1];
+            if (skill == 0 || level is < 2 or > 6) continue;
+            var cfg = Rows("dlc/vircapture/skilllist").FirstOrDefault(r => Value(r, "Id") == skill);
+            var cost = Value(cfg, "CostId");
+            var row = Rows("dlc/vircapture/skillcost").FirstOrDefault(r => Value(r, "Id") == cost);
+            if (row?["Recycle" + level] is JsonArray items) rewards.AddRange(items.Select(Numbers));
         }
     }
 }
@@ -216,8 +282,10 @@ internal sealed class RecycleConfig
         }
 
         var baseExp = (ulong)entry.RecycleBase;
-        var levelAccum = levelExp.GetValueOrDefault((int)item.Level);
-        var totalExp = (ulong)Math.Floor((baseExp + levelAccum + item.Exp) * (double)entry.RecycleRatio);
+        // GrowableItemInfo hides the base Level and Exp fields. Use the same values as ToProto.
+        var (level, exp) = item is GameWeaponInfo gun ? (gun.Level, gun.Exp) : (item.Level, item.Exp);
+        var levelAccum = levelExp.GetValueOrDefault((int)level);
+        var totalExp = (ulong)Math.Floor((baseExp + levelAccum + exp) * (double)entry.RecycleRatio);
 
         if (totalExp == 0 || supplies.Count == 0) return [];
 
@@ -308,9 +376,3 @@ internal readonly record struct RecycleEntry(
     decimal RecycleRatio);
 
 internal readonly record struct SupplyTemplate(uint Genre, uint Detail, uint Particular, uint Level, uint ProvideExp);
-
-internal sealed class ItemRecycleParam
-{
-    [JsonPropertyName("tbItems")]
-    public List<int> TbItems { get; set; } = [];
-}

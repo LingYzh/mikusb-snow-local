@@ -13,6 +13,7 @@ public class SupportCardExcel : ExcelResource
     public uint Icon { get; set; }
     public string I18n { get; set; } = "";
     public uint ProvideExp { get; set; }
+    public uint ConsumeGold { get; set; }
     public uint Color { get; set; }
     [JsonProperty("Close")] public JToken? CloseRaw { get; set; }
     [JsonProperty("RecycleID")] public int RecycleID { get; set; }

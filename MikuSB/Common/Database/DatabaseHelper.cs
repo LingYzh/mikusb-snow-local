@@ -1,4 +1,4 @@
-﻿﻿using MikuSB.Database.Account;
+﻿using MikuSB.Database.Account;
 using MikuSB.Internationalization;
 using MikuSB.Util;
 using SqlSugar;
@@ -12,7 +12,16 @@ public class DatabaseHelper
     public static Logger logger = new("Database");
     public static SqlSugarScope? sqlSugarScope;
     public static readonly ConcurrentDictionary<int, List<BaseDatabaseDataHelper>> UidInstanceMap = [];
-    public static readonly List<int> ToSaveUidList = [];
+    private static readonly HashSet<int> PendingSaves = [];
+    private const long SaveInterval = TimeSpan.TicksPerMinute * 5;
+    // The game server supplies the same gate used for packets and launcher actions.
+    public static Func<int, SemaphoreSlim?>? ActivePlayerActions { private get; set; }
+
+    public static void MarkDirty(int uid)
+    {
+        lock (PendingSaves) PendingSaves.Add(uid);
+    }
+
     public static long LastSaveTick = DateTime.UtcNow.Ticks;
 
     private static int _saving = 0;
@@ -243,8 +252,8 @@ public class DatabaseHelper
                     .Invoke(null, [key]);
         }
 
-        if (UidInstanceMap.TryRemove(key, out var instances))
-            ToSaveUidList.RemoveAll(x => x == key);
+        if (UidInstanceMap.TryRemove(key, out _))
+            lock (PendingSaves) PendingSaves.Remove(key);
     }
 
     public static void Stop()
@@ -279,66 +288,88 @@ public class DatabaseHelper
     // Auto save per 5 min
     public static void CalcSaveDatabase()
     {
-        if (LastSaveTick + TimeSpan.TicksPerMinute * 5 > DateTime.UtcNow.Ticks) return;
+        if (LastSaveTick + SaveInterval > DateTime.UtcNow.Ticks) return;
         SaveDatabase();
     }
 
-    public static void SaveDatabase()
-    {
-        // ensure only one SaveDatabase() runnig
-        if (Interlocked.Exchange(ref _saving, 1) == 1)
-            return;
+    public static void SaveDatabase() => TrySaveDatabase();
 
+    public static bool TrySaveDatabase()
+    {
+        if (Interlocked.Exchange(ref _saving, 1) == 1) return false;
+        int[] batch;
+        lock (PendingSaves)
+        {
+            batch = [.. PendingSaves];
+            PendingSaves.Clear();
+        }
+        var completed = false;
+        var deferred = false;
         try
         {
             var prev = DateTime.Now;
-            var list = ToSaveUidList.ToList(); // copy the list to avoid the exception
-            foreach (var uid in list)
+            var saved = true;
+            var save = typeof(DatabaseHelper).GetMethod(nameof(TrySaveDatabaseType))!;
+            foreach (var uid in batch)
             {
-                var value = UidInstanceMap[uid];
-                var baseType = typeof(BaseDatabaseDataHelper);
-                var assembly = typeof(BaseDatabaseDataHelper).Assembly;
-                var types = assembly.GetTypes().Where(t => t.IsSubclassOf(baseType));
-                foreach (var type in types)
+                if (!UidInstanceMap.TryGetValue(uid, out var value)) continue;
+                // Never let the timer persist a half-applied receipt, or wait for a
+                // busy session while other players are ready to save.
+                var gate = ActivePlayerActions?.Invoke(uid);
+                if (gate != null && !gate.Wait(0))
                 {
-                    var instance = value.Find(x => x.GetType() == type);
-                    if (instance != null)
-                        typeof(DatabaseHelper).GetMethod("SaveDatabaseType")?.MakeGenericMethod(type)
-                            .Invoke(null, [instance]);
+                    MarkDirty(uid);
+                    deferred = true;
+                    continue;
                 }
+                try
+                {
+                    foreach (var instance in value.ToArray())
+                        saved &= save.MakeGenericMethod(instance.GetType()).Invoke(null, [instance]) is true;
+                }
+                finally { gate?.Release(); }
             }
-
+            if (!saved) return false;
+            completed = true;
+            if (deferred) return false;
             var t = (DateTime.Now - prev).TotalSeconds;
             logger.Info(I18NManager.Translate("Server.ServerInfo.SaveDatabase",
                 Math.Round(t, 2).ToString(CultureInfo.InvariantCulture)));
 
-            ToSaveUidList.Clear();
-
-            // Thread.Sleep(5000); // for test if saving process taking too long
+            return true;
         }
         catch (Exception e)
         {
             logger.Error("An error occurred while saving the database", e);
+            return false;
         }
         finally
         {
-            // release lock
+            // Preserve updates queued during I/O. A failed batch remains eligible for a retry.
+            if (!completed)
+                lock (PendingSaves) PendingSaves.UnionWith(batch);
+            // A skipped player normally finishes in milliseconds. Retry soon,
+            // retaining the normal interval for a genuine database failure.
+            LastSaveTick = DateTime.UtcNow.Ticks - (completed && deferred ? SaveInterval - 5 * TimeSpan.TicksPerSecond : 0);
             Volatile.Write(ref _saving, 0);
         }
-
-        LastSaveTick = DateTime.UtcNow.Ticks;
     }
 
     // DO NOT DEL ReSharper save database from cache
-    public static void SaveDatabaseType<T>(T instance) where T : BaseDatabaseDataHelper, new()
+    public static void SaveDatabaseType<T>(T instance) where T : BaseDatabaseDataHelper, new() =>
+        TrySaveDatabaseType(instance);
+
+    public static bool TrySaveDatabaseType<T>(T instance) where T : BaseDatabaseDataHelper, new()
     {
         try
         {
-            sqlSugarScope?.Updateable(instance).ExecuteCommand();
+            if (sqlSugarScope == null) return false;
+            return sqlSugarScope.Updateable(instance).ExecuteCommand() > 0;
         }
         catch (Exception e)
         {
             logger.Error("An error occurred while saving the database", e);
+            return false;
         }
     }
 }

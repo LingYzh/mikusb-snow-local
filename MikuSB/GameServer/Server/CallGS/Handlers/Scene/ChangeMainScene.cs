@@ -1,51 +1,25 @@
-﻿using MikuSB.Database.Player;
+﻿using System.Text.Json.Nodes;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using static MikuSB.GameServer.Server.CallGS.Handlers.Preview.PresentationScene;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Scene;
 
-// Response:{sErr:true or false}
 [CallGSApi("ChangeMainScene")]
 public class ChangeMainScene : ICallGSHandler
 {
-    private const int MainSceneGID = 132;
-    private const int MainSceneSID = 1;
-
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        string rsp = $"{{\"sErr\":false}}";
-        var req = JsonSerializer.Deserialize<ChangeMainSceneParam>(param);
-        if (req == null) 
-        {
-            await CallGSRouter.SendScript(connection, "ChangeMainScene", rsp);
-            return;
-        } 
-
+        var request = ScriptRequest.Parse(param);
         var player = connection.Player!;
-        var mainSceneAttr = player.Data.Attrs
-            .FirstOrDefault(x => x.Gid == MainSceneGID && x.Sid == MainSceneSID);
-
-        if (mainSceneAttr == null)
-        {
-            mainSceneAttr = new PlayerAttr
-            {
-                Gid = MainSceneGID,
-                Sid = MainSceneSID
-            };
-            player.Data.Attrs.Add(mainSceneAttr);
-        }
+        var id = ScriptRequest.UInt(request?["nId"]);
+        var clear = false;
+        if (!Available(player, id) || request!.ContainsKey("bClearRandom") &&
+            (request["bClearRandom"] is not JsonValue flag || !flag.TryGetValue(out clear)))
+            return Reject();
         var sync = new NtfSyncPlayer();
-        mainSceneAttr.Val = req.Id;
+        if (!Save(player, sync, clear, (SceneGroup, MainScene, id), (RandomGroup, Mode, 0))) return Reject();
+        return CallGSRouter.SendScript(connection, nameof(ChangeMainScene), """{"sErr":false}""", sync);
 
-        sync.Custom[player.ToPackedAttrKey(MainSceneGID, MainSceneSID)] = mainSceneAttr.Val;
-        sync.Custom[player.ToShiftedAttrKey(MainSceneGID, MainSceneSID)] = mainSceneAttr.Val;
-        await CallGSRouter.SendScript(connection, "ChangeMainScene", rsp, sync);
+        Task Reject() => CallGSRouter.SendScript(connection, nameof(ChangeMainScene), """{"sErr":"error.BadParam"}""");
     }
-}
-
-internal sealed class ChangeMainSceneParam
-{
-    [JsonPropertyName("nId")]
-    public uint Id { get; set; }
 }

@@ -1,0 +1,167 @@
+<UserControl x:Class="MikuSB.LocalLauncher.Design.ConsolePane"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:MikuSB.LocalLauncher.Design">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40"/>
+            <RowDefinition Height="18"/>
+            <RowDefinition/>
+        </Grid.RowDefinitions>
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Width="37" Height="37" Padding="0"
+                    x:Name="Return" CommandParameter="consoleHome" ToolTip="返回主页" AutomationProperties.Name="返回主页">
+                <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Close}" Width="19" Height="19"/>
+            </Button>
+            <Border DockPanel.Dock="Right" Background="{StaticResource BorderLine}" Width="1" Height="22" Margin="15,0"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Height="37" CommandParameter="{Binding PowerAction}"
+                    x:Name="Power" ToolTip="{Binding PowerHint}" ToolTipService.ShowOnDisabled="True" Padding="15,0">
+                <StackPanel Orientation="Horizontal">
+                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Server}" Width="17" Height="17" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding PowerLabel}" FontWeight="SemiBold"/>
+                </StackPanel>
+            </Button>
+            <StackPanel Orientation="Horizontal">
+                <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Terminal}" Width="27" Height="27"/>
+                <TextBlock Text="MikuSB 控制台" FontWeight="Bold" FontSize="22" Margin="10,0,24,0"/>
+                <Ellipse Width="7" Height="7" Fill="{Binding ServerColor}" Margin="0,2,7,0"/>
+                <TextBlock Text="{Binding ServerState}" Foreground="{Binding ServerColor}" FontWeight="SemiBold" FontSize="14"/>
+                <TextBlock Text="{Binding Address}" Foreground="{StaticResource Subtle}" FontFamily="{StaticResource DisplayFace}"
+                           FontSize="15" Margin="14,2,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition/>
+                <ColumnDefinition Width="25"/>
+                <ColumnDefinition Width="{StaticResource ToolColumn}"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition/>
+                    <RowDefinition Height="15"/>
+                    <RowDefinition Height="46"/>
+                    <RowDefinition Height="31"/>
+                </Grid.RowDefinitions>
+                <Border Background="{StaticResource ConsoleBase}" CornerRadius="{StaticResource RadiusMedium}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Background="{StaticResource ConsoleHeader}" CornerRadius="12,12,0,0" Padding="10,9">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource ConsoleTool}" CommandParameter="consoleCopy" ToolTip="复制当前页的内容" AutomationProperties.Name="复制输出">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Copy}" Width="16" Height="16" Margin="0,0,6,0"/>
+                                            <TextBlock Text="复制"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Border Width="1" Height="13" Background="#497A9ABD"/>
+                                    <Button Style="{StaticResource ConsoleTool}" Content="清屏" CommandParameter="consoleClear" ToolTip="只清空当前显示，保留日志文件"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button CommandParameter="transcript" Content="指令回显" x:Name="TranscriptTab">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource ConsoleTab}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRuntimeLog}" Value="False"><Setter Property="Tag" Value="active"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button CommandParameter="runtime" Content="运行日志" Margin="4,0,0,0" x:Name="RuntimeTab">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource ConsoleTab}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRuntimeLog}" Value="True"><Setter Property="Tag" Value="active"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <TextBox x:Name="Output" Style="{StaticResource ConsoleOutput}" Text="{Binding ConsoleOutput, Mode=OneWay}"
+                                 AutomationProperties.Name="控制台输出"/>
+                    </DockPanel>
+                </Border>
+                <ui:MotionLayer Kind="Tools" Open="{Binding Choosing}" x:Name="PickerLayer">
+                    <ui:OptionPicker x:Name="Picker"/>
+                </ui:MotionLayer>
+                <DockPanel Grid.Row="2" Visibility="{Binding ShowCommandInput, Converter={StaticResource Show}}">
+                    <Button x:Name="Submit" DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Width="100" Height="46"
+                            CommandParameter="send" Background="{StaticResource ActionFill}" Foreground="White" Margin="10,0,0,0"
+                            AutomationProperties.Name="发送指令" ToolTip="发送指令  (Enter)" ToolTipService.ShowOnDisabled="True">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding SendLabel}" FontWeight="SemiBold" FontSize="15"/>
+                            <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Enter}" Width="17" Height="17" Margin="8,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                    <Grid>
+                        <TextBox Style="{StaticResource CommandField}" x:Name="Input" IsReadOnly="{Binding CommandReadOnly}" ToolTip="{Binding CommandText}"
+                                 Text="{Binding CommandText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="MikuSB 指令"/>
+                        <Control HorizontalAlignment="Left" Margin="12,0,0,0" Style="{StaticResource Glyph}" Foreground="{StaticResource Blue}"
+                                 Tag="{StaticResource i.Right}" Width="20" Height="20"/>
+                        <TextBlock Text="{Binding InputPrompt}" IsHitTestVisible="False" Margin="42,0,14,0" Foreground="{StaticResource Muted}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=Input}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </DockPanel>
+                <DockPanel Grid.Row="2" Visibility="{Binding Confirming, Converter={StaticResource Show}}">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource BaseButton}" Height="41" Background="{StaticResource Danger}"
+                            Foreground="White" CommandParameter="confirm" Content="{Binding ConfirmLabel}" x:Name="Confirm"/>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Height="41" Margin="12,0" CommandParameter="cancel"
+                            Content="取消" x:Name="Cancel"/>
+                    <Control DockPanel.Dock="Left" Style="{StaticResource Glyph}" Tag="{StaticResource i.Alert}" Foreground="{StaticResource Danger}" Margin="0,0,9,0"/>
+                    <TextBlock Text="{Binding ConfirmMessage}" ToolTip="{Binding ConfirmMessage}" Foreground="{StaticResource Danger}"
+                               FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="44"/>
+                </DockPanel>
+                <TextBlock Grid.Row="3" Style="{StaticResource Caption}" VerticalAlignment="Bottom" Margin="1,0,0,0"
+                           Text="{Binding ConsoleHint}" ToolTip="{Binding ConsoleHint}"/>
+            </Grid>
+            <ui:MotionLayer Grid.Column="2" Kind="List" Open="{Binding ShowCategories}" x:Name="CategoryLayer">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="1,3,0,10">
+                        <TextBlock Text="指令工具" FontWeight="Bold" FontSize="16"/>
+                        <TextBlock x:Name="ToolHint" Style="{StaticResource Caption}" HorizontalAlignment="Right"
+                                   Text="可按名称搜索玩家和物品" Margin="10,0,1,0"/>
+                    </DockPanel>
+                    <ScrollViewer Style="{StaticResource FloatingScroll}" Focusable="False" Margin="0,0,-15,0">
+                        <StackPanel Margin="0,0,15,0">
+                            <ItemsControl ItemsSource="{x:Static ui:CommandPreset.All}" x:Name="Presets">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource QuickCommand}" CommandParameter="{Binding FillAction}"
+                                                Command="{Binding DataContext.Action, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                AutomationProperties.Name="{Binding Label}"
+                                                AutomationProperties.HelpText="{Binding Hint}">
+                                            <DockPanel>
+                                                <Control Style="{StaticResource Glyph}" DockPanel.Dock="Right" Tag="{StaticResource i.Right}"
+                                                         Foreground="{StaticResource Blue}" Width="15" Height="15" Margin="8,0,0,0"/>
+                                                <TextBlock Text="{Binding Example}" DockPanel.Dock="Right" FontFamily="{StaticResource ConsoleFace}"
+                                                           Foreground="{StaticResource Blue}" FontSize="14" Margin="8,0,0,0"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Label}" FontWeight="SemiBold"/>
+                                                    <TextBlock Text="{Binding Hint}" Style="{StaticResource Caption}" Margin="0,1,0,0"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </ui:MotionLayer>
+            <ui:MotionLayer Grid.Column="2" Kind="Tools" Open="{Binding FormOpen}" x:Name="FormLayer">
+                <ui:CommandForm x:Name="Form"/>
+            </ui:MotionLayer>
+        </Grid>
+    </Grid>
+</UserControl>

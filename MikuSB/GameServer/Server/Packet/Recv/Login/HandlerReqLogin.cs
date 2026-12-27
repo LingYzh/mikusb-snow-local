@@ -3,6 +3,8 @@ using MikuSB.Database;
 using MikuSB.Database.Account;
 using MikuSB.Database.Player;
 using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Community;
 using MikuSB.GameServer.Server.CallGS;
 using MikuSB.GameServer.Server.CallGS.Handlers.Gacha;
 using MikuSB.GameServer.Server.CallGS.Handlers.Girl;
@@ -22,7 +24,7 @@ namespace MikuSB.GameServer.Server.Packet.Recv.Login;
 public class HandlerReqLogin : Handler
 {
     private static readonly Logger Logger = new("ReqLogin");
-    private const int SupportCardLoginSplitThreshold = 2000;
+    internal const int SupportCardLoginSplitThreshold = 2000;
 
     private static readonly string[] TokenJsonKeys =
     [
@@ -83,7 +85,7 @@ public class HandlerReqLogin : Handler
     {
         var req = ReqLogin.Parser.ParseFrom(data);
         var sdkAuthToken = ExtractSdkAuthToken(req.Token);
-        Logger.Info($"ReqLogin provider={req.Provider}, tokenLen={req.Token?.Length ?? 0}, authToken={sdkAuthToken ?? "<none>"}");
+        Logger.Info("ReqLogin received");
 
         var account = ResolveLoginAccount(req, sdkAuthToken);
         if (account == null && ConfigManager.Config.ServerOption.AutoCreateUser)
@@ -98,13 +100,13 @@ public class HandlerReqLogin : Handler
 
         if (account == null)
         {
-            Logger.Warn($"Rejected login: provider={req.Provider}, token={req.Token}, authToken={sdkAuthToken}");
+            Logger.Warn("Rejected login: account unavailable");
             await connection.SendPacket(CmdIds.NtfLogout);
             return;
         }
 
         connection.SessionId = Guid.NewGuid().ToString("N");
-        Logger.Info($"Player ReqLogin authenticated: Uid={account.Uid}, Username={account.Username}, session={connection.SessionId}");
+        Logger.Info($"Player ReqLogin authenticated: Uid={account.Uid}");
         if (!ResourceManager.IsLoaded)
         {
             Logger.Warn("Resource manager is not loaded yet, delaying login is not supported; returning without RspLogin");
@@ -133,9 +135,20 @@ public class HandlerReqLogin : Handler
             $"Debug-{DateTime.Now:yyyy-MM-dd HH-mm-ss}.log");
         await connection.Player.OnEnterGame();
         connection.Player.Connection = connection;
+        OfflineActivityState.ApplyOnLogin(connection.Player);
+        connection.Player.RefreshVigor();
+        if (OfflineActivityQuests.RecordPcLogin(connection.Player, req.Provider, req.ClientProfile?.OsVersion))
+            DatabaseHelper.SaveDatabaseType(connection.Player.Data);
         var splitSupportCards = connection.Player.InventoryManager.InventoryData.SupportCards.Count > SupportCardLoginSplitThreshold;
         await connection.SendPacket(new PacketRspLogin(connection.Player!, !splitSupportCards));
         connection.State = SessionStateEnum.ACTIVE;
+        LocalReconnect.Register(connection);
+        await SyncSession(connection, splitSupportCards);
+    }
+
+    internal static async Task SyncSession(Connection connection, bool splitSupportCards)
+    {
+        if (connection.Player == null) return;
         if (splitSupportCards)
             await SendSupportCardsOnLogin(connection);
         await connection.SendPacket(new PacketNtfCallScript(connection.Player!));
@@ -147,6 +160,10 @@ public class HandlerReqLogin : Handler
 
         await connection.Player.OnHeartBeat();
         await connection.SendPacket(new PacketNtfUpdateFriend(connection.Player!));
+        if (OfflineFriendVigor.HasLocalFriend(connection.Player))
+            await connection.SendPacket(CmdIds.NtfFriendVigor,
+                OfflineFriendVigor.Status(connection.Player, OfflineActivityState.SignDayNow()));
+        await CommunityLogin.Sync(connection);
         ApplySavedGirlSkinTypes(connection.Player!);
         await SendGirlSkinTypeOnLogin(connection);
     }
@@ -182,7 +199,7 @@ public class HandlerReqLogin : Handler
                 changed = true;
             }
 
-            var skinData = GirlSkin_ChangeSkinType.GetOrCreateSkinItem(player, skinId);
+            var skinData = GirlSkin_ChangeSkinType.FindSkinItem(player, skinId);
             if (skinData != null && skinData.SkinType != clamped)
             {
                 skinData.SkinType = clamped;
@@ -205,11 +222,11 @@ public class HandlerReqLogin : Handler
         foreach (var (skinId, skinType) in inventoryData.SkinTypesBySkinId)
         {
             var clamped = GirlSkin_ChangeSkinType.ClampClientSkinType(skinType);
-            var skinData = GirlSkin_ChangeSkinType.GetOrCreateSkinItem(player, skinId);
+            var skinData = GirlSkin_ChangeSkinType.FindSkinItem(player, skinId);
             var response = new JsonObject
             {
                 ["nType"] = clamped,
-                ["nSkinId"] = skinId
+                ["nSkinId"] = skinData?.UniqueId ?? skinId
             };
 
             if (skinData == null)

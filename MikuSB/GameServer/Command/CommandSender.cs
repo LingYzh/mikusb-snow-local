@@ -39,7 +39,7 @@ public class PlayerCommandSender(PlayerInstance player) : ICommandSender
             Sender = (uint)ConfigManager.Config.ServerOption.ServerProfile.Uid,
             Recver = (uint)Player.Uid,
             Text = ChatMessageHelper.NormalizeForClient(msg),
-            Profile = Player.ToServerFriendProto(),
+            Profile = OfflineFriendVigor.Profile(),
             TimeStamp = ChatMessageHelper.BuildClientTimestamp()
         };
         await Player.SendPacket(CmdIds.NtfFriendChat, data);

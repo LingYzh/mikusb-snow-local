@@ -1,43 +1,33 @@
-﻿using MikuSB.Enums.Item;
+using MikuSB.Database;
+using MikuSB.Enums.Item;
+using MikuSB.GameServer.Game.Inventory;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
 
-namespace MikuSB.GameServer.Server.CallGS.Handlers.Girl;
+namespace MikuSB.GameServer.Server.CallGS.Handlers.Weapon;
 
 [CallGSApi("Weapon_ShowDefaultPart")]
 public class Weapon_ShowDefaultPart : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<WeaponShowDefaultPartParam>(param);
-        if (req == null)
+        const string api = "Weapon_ShowDefaultPart";
+        var manager = connection.Player!.InventoryManager;
+        var request = ScriptRequest.Parse(param);
+        var weapon = manager.GetWeaponItem(Value(request, "Id"));
+        var flag = Value(request, "nFlag");
+        if (flag is not (1 or 2) || weapon == null || weapon.ItemCount != 1 ||
+            InventoryExpiry.Expired(weapon, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
+            return CallGSRouter.SendScript(connection, api, "\"error.BadParam\"");
+
+        var prior = weapon.Flag;
+        weapon.Flag = flag == 1 ? prior | ItemFlagEnum.FLAG_WEAPON_DEFAULT : prior & ~ItemFlagEnum.FLAG_WEAPON_DEFAULT;
+        if (prior != weapon.Flag && !DatabaseHelper.TrySaveDatabaseType(manager.InventoryData))
         {
-            await CallGSRouter.SendScript(connection, "Weapon_ShowDefaultPart", "{\"sErr\":\"error.BadParam\"}");
-            return;
+            weapon.Flag = prior;
+            return CallGSRouter.SendScript(connection, api, "\"error.BadParam\"");
         }
-
-        var player = connection.Player!;
-        var weaponData = player.InventoryManager.GetWeaponItem(req.Id);
-        if (weaponData == null)
-        {
-            await CallGSRouter.SendScript(connection, "Weapon_ShowDefaultPart", "{}");
-            return;
-        }
-
-        if (req.Flag == 1) weaponData.Flag = ItemFlagEnum.FLAG_WEAPON_DEFAULT;
-        else weaponData.Flag = ItemFlagEnum.FLAG_READED;
-
-        var sync = new NtfSyncPlayer
-        {
-            Items = { weaponData.ToProto() }
-        };
-        await CallGSRouter.SendScript(connection, "Weapon_ShowDefaultPart", "null", sync);
+        return CallGSRouter.SendScript(connection, api, "null",
+            new NtfSyncPlayer { Items = { manager.InventoryData.VisibleWeapon(weapon) } });
     }
-}
-
-internal sealed class WeaponShowDefaultPartParam
-{
-    [JsonPropertyName("nFlag")] public int Flag { get; set; }
-    public uint Id { get; set; }
 }

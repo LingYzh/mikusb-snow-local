@@ -12,28 +12,38 @@ public static class ActivityRequestParser
         if (string.IsNullOrWhiteSpace(payload))
             return false;
 
+        var request = ReadRequest(payload);
+        foreach (var propertyName in ActivityIdPropertyNames)
+            if ((activityId = ReadId(request, propertyName)) != 0)
+                return true;
+
+        return false;
+    }
+
+    internal static JsonElement ReadRequest(string payload)
+    {
         try
         {
-            using var document = JsonDocument.Parse(payload);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-                return false;
-
-            foreach (var propertyName in ActivityIdPropertyNames)
-            {
-                if (!document.RootElement.TryGetProperty(propertyName, out var property) ||
-                    !TryReadPositiveUInt(property, out activityId))
-                    continue;
-
-                return true;
-            }
+            return JsonElement.Parse(payload, new JsonDocumentOptions { AllowDuplicateProperties = false });
         }
         catch (JsonException)
         {
-            // Activity UI retries on an error payload, so malformed input must not escape the handler.
+            return default;
         }
+    }
 
-        activityId = 0;
-        return false;
+    internal static uint ReadId(JsonElement obj, string field) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(field, out var value) &&
+        TryReadPositiveUInt(value, out var id) ? id : 0;
+
+    internal static IEnumerable<uint> ReadIds(JsonElement obj, string field)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(field, out var list) ||
+            list.ValueKind != JsonValueKind.Array)
+            yield break;
+        foreach (var value in list.EnumerateArray())
+            if (TryReadPositiveUInt(value, out var id))
+                yield return id;
     }
 
     private static bool TryReadPositiveUInt(JsonElement value, out uint activityId)
@@ -42,8 +52,15 @@ public static class ActivityRequestParser
         if (value.ValueKind == JsonValueKind.Number)
             return value.TryGetUInt32(out activityId) && activityId > 0;
 
-        return value.ValueKind == JsonValueKind.String &&
-               uint.TryParse(value.GetString(), out activityId) &&
-               activityId > 0;
+        if (value.ValueKind != JsonValueKind.String)
+            return false;
+        try
+        {
+            return uint.TryParse(value.GetString(), out activityId) && activityId > 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 }

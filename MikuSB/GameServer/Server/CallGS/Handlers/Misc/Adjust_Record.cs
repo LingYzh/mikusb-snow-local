@@ -15,7 +15,8 @@ public class Adjust_Record : ICallGSHandler
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var req = JsonSerializer.Deserialize<AdjustRecordParam>(param);
-        if (req == null || req.Type == 0)
+        // Adjust.lua defines four local counters, including two first-purchase markers.
+        if (req == null || req.Type is 0 or > 4)
         {
             await CallGSRouter.SendScript(connection, "Adjust_Record", "null");
             return;

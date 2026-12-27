@@ -9,6 +9,7 @@ public class WeaponPartsExcel : ExcelResource
     public uint Detail { get; set; }
     public uint Particular { get; set; }
     public uint Level { get; set; }
+    [JsonProperty("Close")] public int? Close { get; set; }
     public uint Icon { get; set; }
     public int AppearID { get; set; }
     public string I18n { get; set; } = "";

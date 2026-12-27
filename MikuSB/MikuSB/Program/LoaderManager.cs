@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components;
 using MikuSB.Data;
 using MikuSB.Database;
 using MikuSB.GameServer.Command;
+using MikuSB.GameServer.Game.OnlineLocal;
 using MikuSB.GameServer.Server;
 using MikuSB.GameServer.Server.CallGS;
 using MikuSB.GameServer.Server.Packet;
@@ -60,8 +61,7 @@ public class LoaderManager : MikuSB
         catch (Exception e)
         {
             Logger.Error(I18NManager.Translate("Server.ServerInfo.FailedToLoadItem", I18NManager.Translate("Word.Config")), e);
-            Console.ReadLine();
-            return;
+            throw;
         }
 
         // Starting the server
@@ -78,8 +78,7 @@ public class LoaderManager : MikuSB
         {
             Logger.Error(
                 I18NManager.Translate("Server.ServerInfo.FailedToLoadItem", I18NManager.Translate("Word.Config")), e);
-            Console.ReadLine();
-            return;
+            throw;
         }
 
         // Load the language
@@ -92,45 +91,39 @@ public class LoaderManager : MikuSB
         {
             Logger.Error(
                 I18NManager.Translate("Server.ServerInfo.FailedToLoadItem", I18NManager.Translate("Word.Language")), e);
-            Console.ReadLine();
-            return;
+            throw;
         }
     }
 
-    public static void InitDatabase()
+    public static async Task InitDatabase()
     {
-        // Initialize the database
         try
         {
-            _ = Task.Run(DatabaseHelper.Initialize); // do not wait
-
-            while (!DatabaseHelper.LoadAccount) Thread.Sleep(100);
-
+            // Initialize returns after the data is loaded and the autosave loop is running.
+            await Task.Run(DatabaseHelper.Initialize);
             Logger.Info(I18NManager.Translate("Server.ServerInfo.LoadedItem",
-                I18NManager.Translate("Word.DatabaseAccount")));
+                I18NManager.Translate("Word.Database")));
         }
         catch (Exception e)
         {
-            Logger.Error(
-                I18NManager.Translate("Server.ServerInfo.FailedToLoadItem", I18NManager.Translate("Word.Database")), e);
-            Console.ReadLine();
-            return;
+            Logger.Error(I18NManager.Translate("Server.ServerInfo.FailedToLoadItem",
+                I18NManager.Translate("Word.Database")), e);
+            throw;
         }
     }
 
-    public static async Task InitSdkServer()
+    public static async Task<Microsoft.Extensions.Hosting.IHost> InitSdkServer()
     {
-        OfficialIpLoopback.TryBind();
-        SdkServer.SdkServer.Start([]);
-        Logger.Info(I18NManager.Translate("Server.ServerInfo.ServerRunning", I18NManager.Translate("Word.Dispatch"),
-            ConfigManager.Config.HttpServer.GetDisplayAddress()));
-
-        //KcpListener.BaseConnection = typeof(Connection);
-        //KcpListener.StartListener();
+        // Bind before publishing any addresses. The launcher never needs to edit host networking.
         SocketListener.BaseConnection = typeof(Connection);
         SocketListener.StartListener();
-
-        await Task.CompletedTask;
+        var sdk = await SdkServer.SdkServer.Start([]);
+        var config = ConfigManager.Config;
+        Logger.Info(I18NManager.Translate("Server.ServerInfo.ServerRunning", I18NManager.Translate("Word.Dispatch"),
+            config.HttpServer.GetDisplayAddress()));
+        Logger.Info($"Local ports: game={config.GameServer.Port}, https={config.HttpServer.HttpsPort}, " +
+                    $"http={config.HttpServer.Port}, proxy={(config.Proxy.Enabled ? config.Proxy.Port : 0)}");
+        return sdk;
     }
 
     public static void InitPacket()
@@ -160,8 +153,7 @@ public class LoaderManager : MikuSB
         {
             Logger.Error(
                 I18NManager.Translate("Server.ServerInfo.FailedToLoadItem", I18NManager.Translate("Word.CustomData")), e);
-            Console.ReadLine();
-            return;
+            throw;
         }
 
         // Load the game data
@@ -170,17 +162,17 @@ public class LoaderManager : MikuSB
             await UpdateService.EnsureResourcesPresentAsync();
             Logger.Info(I18NManager.Translate("Server.ServerInfo.LoadingItem", I18NManager.Translate("Word.GameData")));
             ResourceManager.LoadGameData();
+            OnlineShop.Register();
         }
         catch (Exception e)
         {
             Logger.Error(
                 I18NManager.Translate("Server.ServerInfo.FailedToLoadItem", I18NManager.Translate("Word.GameData")), e);
-            Console.ReadLine();
-            return;
+            throw;
         }
     }
 
-    public static async Task InitCommand(CancellationToken exitToken)
+    public static void InitCommand()
     {
         // Register the command handlers
         try
@@ -192,12 +184,10 @@ public class LoaderManager : MikuSB
             Logger.Error(
                 I18NManager.Translate("Server.ServerInfo.FailedToInitializeItem",
                     I18NManager.Translate("Word.Command")), e);
-            Console.ReadLine();
-            return;
+            throw;
         }
-        IConsole.OnConsoleExcuteCommand += CommandExecutor.ConsoleExcuteCommand;
+        if (Logger.ConsoleEnabled)
+            IConsole.OnConsoleExcuteCommand += CommandExecutor.ConsoleExcuteCommand;
         CommandExecutor.OnRunCommand += (sender, e) => { CommandManager.HandleCommand(e, sender); };
-
-        await IConsole.ListenConsole(exitToken);
     }
 }

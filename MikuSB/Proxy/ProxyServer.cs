@@ -13,7 +13,7 @@ public sealed class ProxyServer(
     Logger logger) : BackgroundService
 {
     private const string ListenAddress = "127.0.0.1";
-    private const int DefaultSocksPort = 18888;
+    private const int DefaultSocksPort = LocalEndpoint.DefaultProxyPort;
 
     private static readonly string[] TargetDomains =
     [
@@ -33,58 +33,52 @@ public sealed class ProxyServer(
     ];
 
     private readonly ProxyOptions _options = options.Value;
-    private readonly List<TcpListener> _listeners = [];
+    private Socket? _listener;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    internal static Socket OpenListener(ConfigContainer cfg, ProxyOptions proxy)
     {
-        if (!_options.Enabled)
-        {
-            logger.Info("MikuSB proxy is disabled");
-            return;
-        }
-
-        foreach (var port in GetListenPorts())
-        {
-            var listener = new TcpListener(IPAddress.Parse(ListenAddress), port);
-            listener.Start();
-            _listeners.Add(listener);
-            logger.Info($"MikuSB SOCKS5 proxy listening on {ListenAddress}:{port}");
-            _ = Task.Run(() => AcceptLoopAsync(listener, port, stoppingToken), stoppingToken);
-        }
-
+        var socket = LocalPortBinding.Bind(IPAddress.Parse(ListenAddress), proxy.Port, true,
+            p => !LocalEndpoint.IsLoginAlias(p) && p != cfg.HttpServer.Port && p != cfg.HttpServer.HttpsPort &&
+                 p != cfg.GameServer.Port && p is not (5100 or 5200 or 5201 or 21000 or 21001));
         try
         {
-            await Task.Delay(Timeout.Infinite, stoppingToken);
+            socket.Listen();
+            proxy.Port = LocalPortBinding.Port(socket);
+            return socket;
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch
         {
+            socket.Dispose();
+            throw;
         }
     }
 
-    public override async Task StopAsync(CancellationToken cancellationToken)
+    public override Task StartAsync(CancellationToken cancellationToken)
     {
-        var stopTask = base.StopAsync(cancellationToken);
-        foreach (var listener in _listeners)
-            listener.Stop();
-        await stopTask;
+        if (_options.Enabled)
+        {
+            _listener = OpenListener(ConfigManager.Config, _options);
+            logger.Info($"MikuSB SOCKS5 proxy listening on {ListenAddress}:{_options.Port}");
+        }
+        return base.StartAsync(cancellationToken);
     }
 
-    private IEnumerable<int> GetListenPorts()
+    public override void Dispose()
     {
-        yield return DefaultSocksPort;
-
-        if (_options.Port > 0 && _options.Port != DefaultSocksPort)
-            yield return _options.Port;
+        base.Dispose();
+        _listener?.Dispose();
     }
 
-    private async Task AcceptLoopAsync(TcpListener listener, int port, CancellationToken cancellationToken)
+    protected override async Task ExecuteAsync(CancellationToken cancellationToken)
     {
+        if (_listener is not { } listener) return;
+        var port = _options.Port;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                var client = await listener.AcceptTcpClientAsync(cancellationToken);
-                _ = Task.Run(() => HandleClientAsync(client, port, cancellationToken), cancellationToken);
+                var client = await listener.AcceptAsync(cancellationToken);
+                _ = HandleClientAsync(client, port, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -98,14 +92,13 @@ public sealed class ProxyServer(
         }
     }
 
-    private async Task HandleClientAsync(TcpClient client, int listenPort, CancellationToken cancellationToken)
+    private async Task HandleClientAsync(Socket client, int listenPort, CancellationToken cancellationToken)
     {
         using (client)
         {
-            using var clientStream = client.GetStream();
-
             try
             {
+                using var clientStream = new NetworkStream(client);
                 await NegotiateAsync(clientStream, cancellationToken);
                 var request = await ReadConnectRequestAsync(clientStream, cancellationToken);
                 if (request is null)
@@ -195,8 +188,13 @@ public sealed class ProxyServer(
         if (request.Port is 5100 or 5200 or 5201 or 21000 or 21001)
             return ("127.0.0.1", ConfigManager.Config.GameServer.Port);
 
+        // Some clients resolve the local login name before reaching SOCKS. Never
+        // forward those fixed loopback aliases back to an obsolete portproxy.
+        if (LocalEndpoint.IsLoginAlias(request.Port) && IsLocalHost(request.Host))
+            return ("127.0.0.1", ConfigManager.Config.HttpServer.HttpsPort);
+
         if (IsVpnFakeIp(request.Host) && request.Port is 80 or 443)
-            return ("127.0.0.1", request.Port == 80 ? ConfigManager.Config.HttpServer.Port : 13443);
+            return ("127.0.0.1", request.Port == 80 ? ConfigManager.Config.HttpServer.Port : ConfigManager.Config.HttpServer.HttpsPort);
 
         if (IsOfficialGameIp(request.Host))
             return ("127.0.0.1", ConfigManager.Config.GameServer.Port);
@@ -207,15 +205,9 @@ public sealed class ProxyServer(
         return ("127.0.0.1", request.Port switch
         {
             80 => ConfigManager.Config.HttpServer.Port,
-            443 => 13443,
-            893 => 31443,
-            11443 => 11443,
-            13443 => 13443,
-            18443 => 13443,
-            19443 => 19443,
-            31443 => 31443,
+            443 or 893 or 11443 or 13443 or 18443 or 19443 or 31443 => ConfigManager.Config.HttpServer.HttpsPort,
             5100 or 5200 or 5201 or 21000 or 21001 => ConfigManager.Config.GameServer.Port,
-            _ => 13443
+            _ => ConfigManager.Config.HttpServer.HttpsPort
         });
     }
 
@@ -252,12 +244,15 @@ public sealed class ProxyServer(
         return false;
     }
 
+    private static bool IsLocalHost(string host) =>
+        host is "127.0.0.1" or "::1" || host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+
     private bool IsSelfReference(string host, int port, int listenPort)
     {
         if (port != listenPort && port != _options.Port && port != DefaultSocksPort)
             return false;
 
-        return host is "127.0.0.1" or "localhost" or "::1";
+        return IsLocalHost(host);
     }
 
     private static async Task SendConnectReplyAsync(NetworkStream stream, bool success, CancellationToken cancellationToken)

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Launcher.Preview</AssemblyName>
+    <RootNamespace>MikuSB.LocalLauncher</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Common\Configuration\LocalRewardOptions.cs" Link="Design\LocalRewardOptions.cs" />
+    <Compile Include="..\Common\Configuration\LocalLoginNotice.cs" Link="Design\LocalLoginNotice.cs" />
+    <Compile Include="..\MikuSB.LocalLauncher\Design\*.cs" Link="Design\%(Filename)%(Extension)" />
+    <Page Include="..\MikuSB.LocalLauncher\Design\*.xaml" Link="Design\%(Filename)%(Extension)" />
+    <Resource Include="..\MikuSB.LocalLauncher\Design\Ridge.png" Link="Design\Ridge.png" />
+  </ItemGroup>
+</Project>

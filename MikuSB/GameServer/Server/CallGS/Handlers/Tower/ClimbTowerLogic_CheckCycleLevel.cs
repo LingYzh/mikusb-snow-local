@@ -1,8 +1,4 @@
-using MikuSB.Data;
-using MikuSB.Data.Excel;
 using MikuSB.Database;
-using MikuSB.Database.Player;
-using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Tower;
@@ -10,109 +6,23 @@ namespace MikuSB.GameServer.Server.CallGS.Handlers.Tower;
 [CallGSApi("ClimbTowerLogic_CheckCycleLevel")]
 public class ClimbTowerLogic_CheckCycleLevel : ICallGSHandler
 {
-    private const uint TowerGroupId = 3;
-    private const uint TimeSubId = 1;
-
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
+        const string api = "ClimbTowerLogic_CheckCycleLevel";
         var player = connection.Player!;
-        var current = ResolveCurrentCycle(GameData.ClimbTowerTimeData.Values, DateTime.Now);
-        if (current == null)
-        {
-            await CallGSRouter.SendScript(connection, "ClimbTowerLogic_CheckCycleLevel", "{}");
-            return;
-        }
+        var cycle = TowerProgress.CurrentCycle;
+        if (cycle == null)
+            return CallGSRouter.SendScript(connection, api, "{}");
 
-        var currentTimeId = GetAttr(player.Data, TowerGroupId, TimeSubId);
         var sync = new NtfSyncPlayer();
-        if (currentTimeId != current.ID)
-        {
-            ResetTowerAttrs(player, sync);
-            SetAttr(player.Data, TowerGroupId, TimeSubId, current.ID, sync, player);
+        if (TowerProgress.UpdateCycle(player, sync, cycle))
             DatabaseHelper.SaveDatabaseType(player.Data);
-        }
-
-        await CallGSRouter.SendScript(connection, "ClimbTowerLogic_CheckCycleLevel", $$"""{"timeID":{{current.ID}}}""", sync);
+        return CallGSRouter.SendScript(connection, api, Reply(cycle.ID, cycle.End, DateTime.UtcNow.AddHours(8)), sync);
     }
 
-    private static ClimbTowerTimeExcel? ResolveCurrentCycle(IEnumerable<ClimbTowerTimeExcel> configs, DateTime now)
-    {
-        var parsed = configs
-            .Select(x => new
-            {
-                Config = x,
-                Start = ParseConfigTime(x.StartTime),
-                End = ParseConfigTime(x.EndTime)
-            })
-            .Where(x => x.Start.HasValue && x.End.HasValue)
-            .OrderBy(x => x.Start)
-            .ToList();
-
-        var current = parsed.FirstOrDefault(x => x.Start <= now && now < x.End);
-        if (current != null)
-            return current.Config;
-
-        var latestStarted = parsed.LastOrDefault(x => x.Start <= now);
-        if (latestStarted != null)
-            return latestStarted.Config;
-
-        return parsed.FirstOrDefault()?.Config;
-    }
-
-    private static DateTime? ParseConfigTime(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        var normalized = raw.Trim().Trim('[', ']');
-        if (normalized.Length != 12)
-            return null;
-
-        return DateTime.TryParseExact(
-            normalized,
-            "yyyyMMddHHmm",
-            System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.None,
-            out var value)
-            ? value
-            : null;
-    }
-
-    private static uint GetAttr(PlayerGameData data, uint gid, uint sid)
-    {
-        return data.Attrs.FirstOrDefault(x => x.Gid == gid && x.Sid == sid)?.Val ?? 0;
-    }
-
-    private static void ResetTowerAttrs(PlayerInstance player, NtfSyncPlayer sync)
-    {
-        var towerAttrs = player.Data.Attrs
-            .Where(x => x.Gid == TowerGroupId)
-            .ToList();
-
-        foreach (var attr in towerAttrs)
-        {
-            sync.Custom[player.ToPackedAttrKey(attr.Gid, attr.Sid)] = 0;
-            sync.Custom[player.ToShiftedAttrKey(attr.Gid, attr.Sid)] = 0;
-        }
-
-        player.Data.Attrs.RemoveAll(x => x.Gid == TowerGroupId);
-    }
-
-    private static void SetAttr(PlayerGameData data, uint gid, uint sid, uint value, NtfSyncPlayer sync, PlayerInstance player)
-    {
-        var attr = data.Attrs.FirstOrDefault(x => x.Gid == gid && x.Sid == sid);
-        if (attr == null)
-        {
-            attr = new PlayerAttr
-            {
-                Gid = gid,
-                Sid = sid
-            };
-            data.Attrs.Add(attr);
-        }
-
-        attr.Val = value;
-        sync.Custom[player.ToPackedAttrKey(gid, sid)] = value;
-        sync.Custom[player.ToShiftedAttrKey(gid, sid)] = value;
-    }
+    // The server keeps the last cycle after the resource calendar ends. The
+    // native countdown would immediately ask for a new cycle on every reply.
+    internal static string Reply(uint id, DateTime? end, DateTime now) => end <= now
+        ? System.Text.Json.JsonSerializer.Serialize(new { timeID = id, cfg = new { nEndTime = 2_082_657_600 } })
+        : $$"""{"timeID":{{id}}}""";
 }

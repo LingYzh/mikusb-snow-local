@@ -10,15 +10,18 @@ It does **not** distribute the target client, client assets, downloaded data, ac
 
 ## Current status / 当前状态
 
-- Local server startup and client login are operational.
+- The launcher waits for the local server to finish loading before starting the paired client.
 - The local workflow includes shop, inventory, combat-reward, ordinary gacha, weapon/accessory and supporter-card adaptations developed in this workspace.
-- The launcher preserves the selected system proxy and VPN. Only the local-login endpoints are configured to bypass that proxy.
-- Closing the client or GUI does not stop the server; stop the server from its own console when needed.
+- The WPF launcher and the paired client use per-session loopback ports. Normal startup leaves hosts, VPN, system proxy, port forwarding and reserved port ranges unchanged.
+- Open **控制台** (Ctrl+K) for commands, runtime logs and **保存并停止**. Closing the GUI keeps the server running.
+- Launcher 2.4.1 reconnects to an elevated session in read-only mode under the same Windows account. The optional [offline overlay](MikuSB/ClientPatch/README.md) adds the in-game center and CG gallery.
 
-- 本地服务端启动与客户端登录已可用。
+- 启动器等本地服务端加载完成后再启动配套客户端。
 - 本工作区已包含商店、背包、战斗奖励、常规抽卡、武器/配件及后勤卡等离线适配。
-- 启动器会保留当前系统代理与 VPN，仅让本地登录所需端点绕过代理。
-- 退出客户端或 GUI 不会自动关闭服务端；需要停止服务端时，请在它自己的控制台中操作。
+- WPF 启动器与客户端按会话同步本机端口。正常启动不改 hosts、VPN、系统代理、端口转发或保留范围。
+- 从启动器开服和启动游戏均不弹命令行窗口。退出游戏后，在 **控制台 → 保存并停止** 中正常关服。
+- 新建账号默认全解锁，已有账号沿用原存档。支持角色试用、常规关卡与日常领奖、基地任务、队员养成、部分单人活动和小游戏。需要独立战斗服务器、跨服排行或外部资格的内容仍有限制。
+- 启动器 2.4.1 支持同一 Windows 账号跨权限查看服务状态和端口。[单机中心](MikuSB/ModSDK/docs/Center.md)提供历期 DLC、历期招募与模组管理。[CG 鉴赏 1.1.1](MikuSB/ModSDK/docs/Movies.md)在播完或提前返回时恢复大厅选曲。
 
 ## Requirements / 环境要求
 
@@ -76,27 +79,55 @@ The script performs the following work:
 2. Publishes `Server\SnowLauncher.exe`, the injected client launcher.
 3. Copies the tracked patch DLL to `Server\Patch\MikuSB-Patch.dll`.
 4. Creates `Server\Config\Config.json` and writes the supplied client path plus a local `-userdir` path.
-5. Publishes the GUI launcher and its required companion files at the repository root.
+5. Publishes the GUI as a single self-contained executable at the repository root.
 
 1. 发布本地服务端 `Server\MikuSB.exe`。
 2. 发布注入式客户端启动器 `Server\SnowLauncher.exe`。
 3. 将已追踪补丁 DLL 复制到 `Server\Patch\MikuSB-Patch.dll`。
 4. 创建 `Server\Config\Config.json`，写入所提供的客户端路径及本地 `-userdir` 路径。
-5. 在仓库根目录发布 GUI 启动器及其运行所需文件。
+5. 在仓库根目录发布自包含的单文件图形启动器。
 
 The selected client path is written only to ignored runtime state; it is never written into the source-controlled configuration template.
 
 所选客户端路径只会写入被忽略的运行时状态，不会写入受版本控制的配置模板。
 
-### 3. Configure local login routing / 配置本地登录路由
+### 3. Launch and ports / 启动与端口
 
-Run the GUI launcher created at the repository root and choose the combined start action. The first routing setup requests administrator permission to add local hosts entries, a loopback address and localhost port proxies.
+![本地启动器首页](MikuSB/MikuSB.LocalLauncher.Preview/docs/home.jpg)
 
-从仓库根目录运行生成的 GUI 启动器，选择启动本地双端。首次配置登录路由时会请求管理员权限，以添加本地 hosts 条目、回环地址和本机端口转发。
+Open `SnowbreakLocalLauncher.exe` and select **启动游戏**. The arrow offers separate server and client actions. The server binds the sockets, loads resources and saves, then reports the actual ports through a same-user named pipe scoped to this installation. The client uses these values for that process only. The legacy routing script is outside the normal launch path.
 
-The routing action does not disable or replace the selected VPN/system proxy. It preserves that setting and bypasses it only for the required local-login endpoints. Approve the Windows elevation prompt; if it is declined, the client cannot use the local login route.
+打开 `SnowbreakLocalLauncher.exe`，点 **启动游戏** 即可。右侧箭头可以单独启动服务端或客户端。服务端先绑定端口，读完资源和存档后才报告就绪。同一 Windows 账户、同一目录下的客户端从命名管道读取本次端口。正常启动无需管理员权限，也不调用旧版路由脚本。此前手动配置的系统规则会原样保留。
 
-该路由操作不会关闭或替换当前 VPN/系统代理；它会保留现有设置，仅让必要的本地登录端点绕过代理。请批准 Windows 提权提示；若拒绝，客户端无法使用本地登录路由。
+如果之前以管理员权限开服，普通权限重开同一启动器会显示「只读同步」、实际端口和运行日志。需要发指令或保存停服时，点「以管理员重开」并由本人处理 Windows 授权。若服务是用普通权限启动的，按提示用普通权限重新打开启动器。「同步中」表示仍在等候已有服务报告状态。
+
+| Service / 服务 | Preferred TCP port / 首选端口 | Setting / 配置项 |
+| --- | ---: | --- |
+| Game / 游戏 | 24130 | `GameServer.Port` |
+| Login / 登录 | 31443 | `HttpServer.HttpsPort` |
+| HTTP | 21500 | `HttpServer.Port` |
+| Local proxy / 本地代理 | 18888 | `Proxy.Port` |
+
+With default settings the listeners bind to `127.0.0.1`. An occupied or restricted port is skipped. If the next 32 candidates are unavailable, the OS selects a free port. An automatic switch lasts for the current session. Disable `GameServer.AutoPort` only to pin the game port. Other listeners adapt independently.
+
+在设置中可以检测端口、改游戏首选端口和开关自动切换。端口被占用或受限时，程序先试相邻的 32 个候选，再由操作系统分配空闲端口。自动切换仅在本次运行中生效。关闭自动切换只会固定游戏端口，登录、HTTP 和代理仍会自动选端口。保存设置不影响正在运行的服务。
+
+- **VPN / TUN 登录回环** 默认开启。客户端明确使用本次会话的本地 SOCKS5 代理。登录域名交给本机代理解析，已解析到本机的固定登录入口也会转到实际登录端口。系统代理、VPN、hosts 和旧端口转发均保持原样。
+- 登录回环可在“启动设置 → 本地连接”切换，对下次启动的游戏生效。配置键为 `Loader.UseLocalLoginProxy`，需要本地代理 `Proxy.Enabled` 开启。它与原有的 `Loader.SetAllProxy` 环境变量开关独立。服务端运行时点击“检测回环”可以测试本机代理到登录服务的 TCP 路径，无需填写账号。
+- `Ctrl+K` 打开内置控制台，`Ctrl+,` 打开启动设置，`Ctrl+L` 查看启动记录，`Esc` 返回。首页按 `F5` 启动，设置页按 `F5` 检测端口或回环。
+- [WPF 组件预览](MikuSB/MikuSB.LocalLauncher.Preview/docs/index.html)包括首页、设置、控制台表单、搜索选择器和不同窗口尺寸。滚动条悬浮显示，静止后淡出。
+
+#### Integrated console / 内置控制台
+
+The GUI starts the server in its non-interactive `--launcher` mode. The server opens the client through the same launch service as the standalone client launcher. Use Ctrl+K to choose commands, select a player and search by name. Closing the GUI leaves the session running. Reopen it to reconnect. Stop the server with **保存并停止** once the client is closed.
+
+按 **Ctrl+K** 打开控制台。右侧提供帮助、账号、角色、发放物品、本地领奖、单机玩法、调试和启动游戏八类表单。先选在线玩家，再按名字查找角色或物品，底部预览实际指令。调整角色只列出已拥有的角色，添加时会过滤已拥有的角色。角色操作和物品发放默认指定单个。选择全部、删除离线账号及存档、停止服务均会二次确认。
+
+- 创建账号时 UID 留空可自动分配。玩家和角色都能直接按名字找。用 `@91004` 精确找玩家，用 `#4` 精确找该玩家的角色。切换玩家时会清除原角色选择。
+- 物品可按名称、小队、资源名或图标编号搜索。用空格组合关键词。粘贴完整编号如 `14/1/81/1` 或 `14-1-81-1` 可精确定位。6 项缺少原译名的个人资料标为「本地名」。
+- 回到「全部指令」可输入原命令。按 Enter 发送，方向键 ↑ / ↓ 查看历史，Tab 补全唯一匹配项。按 Esc 逐层返回。
+- 切到「运行日志」查看最近的服务端日志，清屏不删除文件。关掉窗口后重新打开可继续操作，手动输入的历史和回显只存在本次启动器进程中。
+- 独立的 `Start-LocalServer.cmd` 与 `Start-LocalGame.cmd` 保留原交互控制台，供手动启动时使用。
 
 ### 4. First start / 首次启动
 
@@ -104,24 +135,24 @@ Keep the GUI open while it starts the server and client. If `Server\Resources` i
 
 保持 GUI 打开，等待其启动服务端和客户端。如果缺少 `Server\Resources`，服务端会先获取所需的公开资源档案；完成前请不要将其视为启动失败。服务端日志位于 `Server\Config\Logs\`。
 
-For separate starts, first complete the routing step, then use:
+For separate starts, run the following scripts in order.
 
-如需分别启动，请先完成路由配置，然后使用：
+也可按以下顺序分开启动。
 
 ```text
 Start-LocalServer.cmd
 Start-LocalGame.cmd
 ```
 
-The server is intentionally independent of the GUI and client lifecycle. Closing the client or GUI does not stop it.
+At shutdown, close the client first, then confirm **保存并停止** in the launcher.
 
-服务端的生命周期刻意独立于 GUI 和客户端；关闭客户端或 GUI 不会停止服务端。
+关闭游戏或启动器会保留服务。请先退出客户端，再到启动器里确认「保存并停止」。
 
 ## Updating an existing runtime / 更新已有运行时
 
-Close the client first, then run the same command with `-Rebuild`:
+Exit the client, use **保存并停止** in the launcher, close the launcher, then run the setup command with `-Rebuild`.
 
-请先关闭客户端，然后使用同一命令加上 `-Rebuild`：
+请先退出客户端，在启动器内「保存并停止」服务，关闭启动器，再使用同一命令加上 `-Rebuild`。
 
 ```powershell
 .\Setup-LocalWorkspace.ps1 -ClientRoot 'E:\Client' -Rebuild
@@ -143,11 +174,11 @@ Never commit a client installation, downloaded resources, player database, captu
 
 请勿提交客户端、下载资源、玩家数据库、抓包或生成的构建输出。`.gitignore` 已专门限定这些边界。
 
-## Known limitation / 已知限制
+## In-game center and CG gallery / 单机中心与 CG 鉴赏
 
-The server can provide the complete gacha pool list, but the client-side presentation/group table is encrypted or compiled. The GUI therefore does not deploy multi-period gacha-display patches: guessed or plaintext overrides can leave the client stuck at login completion. The functionality remains an analysis task until the original client format is reproduced.
+The optional [client overlay](MikuSB/ClientPatch/README.md) is built separately from matching local client files. Setup leaves the game directory untouched. The gallery plays videos from the installed client. This repository contains the [Lua SDK](MikuSB/ModSDK/README.md), adapters and tests.
 
-服务端可以提供完整卡池列表，但客户端的展示/分组表为加密或编译格式。因此 GUI 暂不部署多期卡池展示补丁：猜测或明文覆盖会让客户端停在登录完成界面。在复原原始客户端格式前，该功能仅作为分析任务保留。
+部署脚本只更新本地运行环境。游戏内界面需使用匹配客户端版本的[自制活动包](MikuSB/ClientPatch/README.md)。更新前请单独备份现有自制包。启用单机中心后，从大厅右上角或设置末尾打开「单机中心 → 历期招募」，可以浏览当期、常驻和往期招募，也可以进入「CG 鉴赏」。视频均来自本机客户端。模组开发、类型提示与离线调试见 [Lua SDK 0.4.1](MikuSB/ModSDK/README.md)。
 
 ## Handoff / 交接
 

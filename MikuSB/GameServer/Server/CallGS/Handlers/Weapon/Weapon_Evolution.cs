@@ -1,7 +1,10 @@
 using MikuSB.Database;
+using MikuSB.GameServer.Game.Inventory;
+using MikuSB.Data;
+using MikuSB.Database.Inventory;
+using MikuSB.GameServer.Game.Activity;
+using System.Text.Json.Nodes;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Weapon;
 
@@ -11,34 +14,53 @@ namespace MikuSB.GameServer.Server.CallGS.Handlers.Weapon;
 [CallGSApi("Weapon_Evolution")]
 public class Weapon_Evolution : ICallGSHandler
 {
+    internal static bool Permitted(GameWeaponInfo weapon, BaseGameItemInfo material)
+    {
+        var template = WeaponSettings.Template(weapon);
+        if (template == null || weapon.Evolue >= 5) return false;
+        var costs = LocalTables.Rows("item/weapon/skill_upgrade")
+            .FirstOrDefault(row => LocalTables.Value(row, "ID") == template.EvolutionMatID);
+        if (costs?[$"Items{weapon.Evolue + 1}"] is not JsonArray choices) return false;
+        foreach (var choice in choices.Select(LocalTables.Numbers))
+        {
+            if (choice is [1] && material is GameWeaponInfo && weapon.TemplateId == material.TemplateId) return true;
+            if (choice.Length == 5 && choice[4] == 1 && GameResourceTemplateId.FromGdpl(choice) == material.TemplateId)
+                return true;
+        }
+        return false;
+    }
+
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<WeaponEvolutionParam>(param);
-        if (req == null || req.WeaponId == 0 || req.MaterialId == 0)
-        {
-            await CallGSRouter.SendScript(connection, "Weapon_Evolution", "\"error.BadParam\"");
-            return;
-        }
-
-        var weapon = player.InventoryManager.InventoryData.Weapons.GetValueOrDefault((uint)req.WeaponId);
-        if (weapon == null)
+        var request = ScriptRequest.Parse(param);
+        var bag = player.InventoryManager.InventoryData;
+        var weapon = bag.Weapons.GetValueOrDefault(LocalTables.Value(request, "Id"));
+        var id = LocalTables.Value(request, "nItemId");
+        var material = InventoryFlags.Find(bag, id);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (weapon == null || weapon.ItemCount != 1 || material == null || material.ItemCount == 0 ||
+            weapon.UniqueId == material.UniqueId || material.UniqueId != id ||
+            InventoryExpiry.Expired(weapon, now) || InventoryExpiry.Expired(material, now) ||
+            InventoryFlags.Protected(material) || InventoryFlags.Equipped(player, material.UniqueId) ||
+            !Permitted(weapon, material))
         {
             await CallGSRouter.SendScript(connection, "Weapon_Evolution", "\"error.BadParam\"");
             return;
         }
 
         var syncItems = new List<Item>();
+        var priorCount = material.ItemCount;
 
         // Material can be a weapon or a regular item
-        if (player.InventoryManager.InventoryData.Weapons.TryGetValue((uint)req.MaterialId, out var matWeapon))
+        if (material is GameWeaponInfo matWeapon)
         {
-            player.InventoryManager.InventoryData.Weapons.Remove((uint)req.MaterialId);
+            bag.Weapons.Remove(id);
             var removed = matWeapon.ToProto();
             removed.Count = 0;
             syncItems.Add(removed);
         }
-        else if (player.InventoryManager.InventoryData.Items.TryGetValue((uint)req.MaterialId, out var matItem))
+        else if (bag.Items.TryGetValue(id, out var matItem))
         {
             matItem.ItemCount--;
             var proto = matItem.ToProto();
@@ -56,22 +78,24 @@ public class Weapon_Evolution : ICallGSHandler
         }
 
         weapon.Evolue++;
-        syncItems.Add(weapon.ToProto());
+        syncItems.Add(bag.VisibleWeapon(weapon));
 
-        DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
+        if (!DatabaseHelper.TrySaveDatabaseType(bag))
+        {
+            weapon.Evolue--;
+            if (material is GameWeaponInfo donor) bag.Weapons[id] = donor;
+            else
+            {
+                material.ItemCount = priorCount;
+                bag.Items[id] = material;
+            }
+            await CallGSRouter.SendScript(connection, "Weapon_Evolution", "\"error.BadParam\"");
+            return;
+        }
 
         var sync = new NtfSyncPlayer();
         sync.Items.AddRange(syncItems);
 
         await CallGSRouter.SendScript(connection, "Weapon_Evolution", "null", sync);
     }
-}
-
-internal sealed class WeaponEvolutionParam
-{
-    [JsonPropertyName("Id")]
-    public int WeaponId { get; set; }
-
-    [JsonPropertyName("nItemId")]
-    public int MaterialId { get; set; }
 }

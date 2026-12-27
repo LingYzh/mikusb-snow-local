@@ -8,10 +8,17 @@ namespace MikuSB.Data.Excel;
 public class ClimbTowerTimeExcel : ExcelResource
 {
     [JsonProperty("ID")] public uint ID { get; set; }
-    [JsonProperty("StartTime")] public string StartTime { get; set; } = "";
-    [JsonProperty("EndTime")] public string EndTime { get; set; } = "";
+    [JsonProperty("StartTime")] public string StartTime { get; set { field = value; Start = ParseTime(value); } } = "";
+    [JsonProperty("EndTime")] public string EndTime { get; set { field = value; End = ParseTime(value); } } = "";
+    [JsonIgnore] public DateTime? Start { get; private set; }
+    [JsonIgnore] public DateTime? End { get; private set; }
     [JsonProperty("Level1")] public List<List<uint>> Level1 { get; set; } = [];
-    [JsonProperty("Level2")] public JToken? Level2Raw { get; set; }
+    [JsonProperty("Level2")] public JToken? Level2Raw { get; set { field = value; advanced = ParseGroups(value); } }
+    private IReadOnlyList<IReadOnlyList<uint>> advanced = [];
+
+    private static DateTime? ParseTime(string? raw) =>
+        DateTime.TryParseExact(raw?.Trim().Trim('[', ']'), "yyyyMMddHHmm",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var value) ? value : null;
 
     public override uint GetId() => ID;
 
@@ -20,26 +27,22 @@ public class ClimbTowerTimeExcel : ExcelResource
         GameData.ClimbTowerTimeData[ID] = this;
     }
 
-    public IReadOnlyList<IReadOnlyList<uint>> GetLevelGroups(int type)
+    public IReadOnlyList<IReadOnlyList<uint>> GetLevelGroups(int type) => type == 1 ? Level1 : advanced;
+
+    private static IReadOnlyList<IReadOnlyList<uint>> ParseGroups(JToken? raw)
     {
-        if (type == 1)
-            return Level1;
-
-        if (Level2Raw == null)
-            return [];
-
-        if (Level2Raw.Type == JTokenType.Array)
+        if (raw is JArray)
         {
-            return Level2Raw
+            return raw
                 .Children()
                 .OfType<JArray>()
                 .Select(x => (IReadOnlyList<uint>)x.Values<uint>().ToList())
                 .ToList();
         }
 
-        if (Level2Raw.Type == JTokenType.Object)
+        if (raw is JObject)
         {
-            return Level2Raw
+            return raw
                 .Children<JProperty>()
                 .Select(x => new
                 {

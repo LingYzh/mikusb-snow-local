@@ -1,0 +1,8 @@
+{
+  "id": "example.season_browser",
+  "name": "历期速览",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "capabilities": ["ui.menu", "game.activities"]
+}

@@ -25,4 +25,11 @@
     <ProjectReference Include="..\Proto\Proto.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="GameServer.Tests" />
+    <EmbeddedResource Include="Game\Activity\offline_activity_ids.json" LogicalName="OfflineActivityIds" />
+    <EmbeddedResource Include="Game\Activity\offline_gacha_try_additions.json" LogicalName="OfflineGachaTryAdditions" />
+    <EmbeddedResource Include="Game\Activity\offline_energy_exchange_graph.json" LogicalName="OfflineEnergyExchangeGraph" />
+  </ItemGroup>
+
 </Project>

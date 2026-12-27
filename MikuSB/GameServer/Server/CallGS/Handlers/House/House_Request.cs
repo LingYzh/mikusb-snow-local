@@ -1,6 +1,4 @@
 using System.Reflection;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.House;
 
@@ -14,32 +12,19 @@ public class House_Request : ICallGSHandler
         foreach (var type in Assembly.GetExecutingAssembly().GetTypes())
         {
             foreach (var attr in type.GetCustomAttributes<HouseFuncAttribute>())
-                Handlers[attr.FuncName] = (IHouseFuncHandler)Activator.CreateInstance(type)!;
+                Handlers.Add(attr.FuncName, (IHouseFuncHandler)Activator.CreateInstance(type)!);
         }
     }
 
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<HouseRequestParam>(param);
-        if (!string.IsNullOrEmpty(req?.FuncName) && Handlers.TryGetValue(req.FuncName, out var handler))
+        var name = ScriptRequest.Text(ScriptRequest.Parse(param)?["FuncName"]);
+        if (name != null && Handlers.TryGetValue(name, out var handler))
         {
             await handler.Handle(connection, param);
             return;
         }
 
-        var root = HouseJson.ParseObject(param);
-        if (root == null)
-        {
-            await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Success());
-            return;
-        }
-
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Synthesize(root));
+        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Reply("CompleteAchievementRsp", false));
     }
-}
-
-internal sealed class HouseRequestParam
-{
-    [JsonPropertyName("FuncName")]
-    public string? FuncName { get; set; }
 }

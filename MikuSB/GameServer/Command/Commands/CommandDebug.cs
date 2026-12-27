@@ -1,4 +1,5 @@
 using MikuSB.Configuration;
+using MikuSB.GameServer.Game.Diagnostics;
 using MikuSB.Enums.Player;
 using MikuSB.Util;
 using MikuSB.Internationalization;
@@ -14,6 +15,17 @@ public class CommandDebug : ICommands
     public async ValueTask ToggleDebug(CommandArg arg)
     {
         var option = arg.Args.FirstOrDefault()?.ToLowerInvariant() ?? "on";
+        if (option == "stats")
+        {
+            if (arg.Sender.GetSender() != (int)ServerEnum.Console)
+            {
+                await arg.SendMsg("请在本机启动器中打开“调试”并选择“本机诊断”。");
+                return;
+            }
+            var resources = await LocalResourceCheck.Run(refresh: true);
+            await arg.SendMsg($"本机诊断  ·  本次运行\n{resources}\n{LocalGameMetrics.Summary()}\n{LocalFeedback.Summary()}");
+            return;
+        }
         var serverOption = ConfigManager.Config.ServerOption;
         var message = option switch
         {

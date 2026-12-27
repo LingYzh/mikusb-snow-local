@@ -1,45 +1,39 @@
-using MikuSB.Database;
-using MikuSB.Proto;
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
+using MikuSB.Data;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Exploration;
+using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Reward;
+using MikuSB.Proto;
+using static MikuSB.GameServer.Game.Exploration.ExplorationTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.VirCapture;
 
 [CallGSApi("VirCaptureLevel_SaveFightData")]
-public class VirCaptureLevel_SaveFightData : ICallGSHandler
+internal sealed class VirCaptureLevel_SaveFightData : ExplorationAction
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    internal override async Task<JsonNode> Run(Expedition e, string api, JsonObject p, JsonNode? raw)
     {
-        var req = JsonSerializer.Deserialize<VirCaptureSaveFightDataParam>(param);
-        if (req == null || req.LevelId == 0 || req.RegionId == 0)
+        var map = p.U("nLevelID");
+        var point = p.U("nRegionId");
+        var slot = VirCaptureStateHelper.FindOrAllocateMapSlot(e.Player, map);
+        if (point == 0 || slot == 0 || e.Match(201, map, p.U("nSeed")) == null ||
+            !GameData.VirCaptureCaptureRegionData.TryGetValue(map, out var region)) return Bad();
+        var row = Find($"dlc/vircapture/{region.LevelRegionName}/region_info", point, "Id");
+        if (row == null || !CaptureTasks.CanSavePoint(e, map, point)) return Bad();
+        var awards = new JsonArray();
+        if (point is > VirCaptureStateHelper.MaxPatrolPoint and <= VirCaptureStateHelper.MaxOtherPoint)
         {
-            await CallGSRouter.SendScript(connection, "VirCaptureLevel_SaveFightData", "{\"sErr\":\"error.BadParam\"}");
-            return;
+            var relative = point - VirCaptureStateHelper.MaxPatrolPoint;
+            var flags = e.Get(128, slot + VirCaptureStateHelper.OffOtherStart + relative / 30);
+            if ((flags & (1u << (int)(relative % 30))) == 0)
+            {
+                ExplorationMissions.Record(e, 219, 1, row.U("RegionType"));
+                if (row["Rewards2"].Items() is { Length: > 0 } items) awards.Add(await e.Grant(items));
+            }
         }
-
-        var player = connection.Player!;
-        var sync = new NtfSyncPlayer();
-        VirCaptureStateHelper.SetPointState(player, (uint)req.LevelId, (uint)req.RegionId, 2u, sync);
-
-        DatabaseHelper.SaveDatabaseType(player.Data);
-
-        var response = new JsonObject
-        {
-            ["nLevelID"] = req.LevelId,
-            ["nRegionId"] = req.RegionId,
-            ["tbRewards"] = new JsonArray()
-        };
-
-        await CallGSRouter.SendScript(connection, "VirCaptureLevel_SaveFightData", response.ToJsonString(), sync);
+        CaptureTasks.Point(e, map, point);
+        VirCaptureStateHelper.SetPointState(e.Player, map, point, 2, e.Sync);
+        return new JsonObject { ["nLevelID"] = map, ["nRegionId"] = point, ["tbRewards"] = awards };
     }
-}
-
-internal sealed class VirCaptureSaveFightDataParam
-{
-    [JsonPropertyName("nLevelID")]
-    public int LevelId { get; set; }
-
-    [JsonPropertyName("nRegionId")]
-    public int RegionId { get; set; }
 }

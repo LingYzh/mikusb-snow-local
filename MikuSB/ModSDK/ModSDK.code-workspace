@@ -1,0 +1,14 @@
+{
+  "folders": [{ "path": "." }],
+  "settings": {
+    "json.schemas": [
+      {
+        "fileMatch": ["**/manifest.json"],
+        "url": "./schema/manifest.schema.json"
+      }
+    ]
+  },
+  "extensions": {
+    "recommendations": ["sumneko.lua"]
+  }
+}

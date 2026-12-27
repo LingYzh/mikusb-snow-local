@@ -1,42 +1,24 @@
-﻿using MikuSB.Database.Player;
-using MikuSB.GameServer.Server.CallGS.Handlers.Misc;
-using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+﻿using MikuSB.Proto;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
+using static MikuSB.GameServer.Server.CallGS.Handlers.Preview.PresentationScene;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Preview;
 
 [CallGSApi("RecordConfession")]
 public class RecordConfession : ICallGSHandler
 {
-    private const int MainSceneGID = 132;
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<RecordConfessionParam>(param);
-        if (req == null) return;
-        var sid = req.Id + 10;
+        var order = ScriptRequest.UInt(ScriptRequest.Parse(param)?["nIdx"]);
+        var rooms = Rows("manifestation/support_manifestation");
         var player = connection.Player!;
-        var attr = player.Data.Attrs
-            .FirstOrDefault(x => x.Gid == MainSceneGID && x.Sid == sid);
-        if (attr == null)
-        {
-            attr = new PlayerAttr
-            {
-                Gid = MainSceneGID,
-                Sid = sid,
-                Val = 1
-            };
-            player.Data.Attrs.Add(attr);
-        }
-        var sync = new NtfSyncPlayer();
-        sync.Custom[player.ToPackedAttrKey(MainSceneGID, sid)] = attr.Val;
-        sync.Custom[player.ToShiftedAttrKey(MainSceneGID, sid)] = attr.Val;
-        await CallGSRouter.SendScript(connection, "RecordConfession", "{}", sync);
-    }
-}
+        if (order == 0 || order > rooms.Length || !CanEnter(player, Value(rooms[order - 1], "Id")))
+            return Reject();
 
-internal sealed class RecordConfessionParam
-{
-    [JsonPropertyName("nIdx")]
-    public uint Id { get; set; }
+        var sync = new NtfSyncPlayer();
+        if (!Save(player, sync, false, (SceneGroup, order + 10, 1))) return Reject();
+        return CallGSRouter.SendScript(connection, nameof(RecordConfession), "{}", sync);
+
+        Task Reject() => CallGSRouter.SendScript(connection, nameof(RecordConfession), """{"sErr":"error.BadParam"}""");
+    }
 }

@@ -1,59 +1,50 @@
-using MikuSB.Database;
+using MikuSB.GameServer.Game.Festival;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.DreamCard;
 
 [CallGSApi("DreamCard_UpdateData")]
 public class DreamCard_UpdateData : ICallGSHandler
 {
-    private const uint DataGroupId = 62;
-
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var player = connection.Player!;
         var sync = new NtfSyncPlayer();
-        var dirty = false;
-
-        try
-        {
-            var entries = JsonSerializer.Deserialize<List<DreamCardUpdateDataEntry>>(param) ?? [];
-            foreach (var entry in entries)
-            {
-                if (entry.Id <= 0)
-                    continue;
-
-                var value = NormalizeJson(entry.Data);
-                player.SetStrAttr(DataGroupId, (uint)entry.Id, value);
-                sync.CustomStr[player.ToShiftedAttrKey(DataGroupId, (uint)entry.Id)] = value;
-                dirty = true;
-            }
-        }
-        catch
-        {
-            // Ignore malformed payloads so the client-side save queue can continue.
-        }
-
-        if (dirty)
-            DatabaseHelper.SaveDatabaseType(player.Data);
-
-        await CallGSRouter.SendScript(connection, "DreamCard_UpdateData", "{}", sync);
+        var player = new FestivalPlayer(connection.Player!, sync);
+        var result = Save(player, ScriptRequest.ParseNode(param));
+        await CallGSRouter.SendScript(connection, "DreamCard_UpdateData", result.ToJsonString(), sync);
     }
 
-    private static string NormalizeJson(JsonElement data)
+    internal static JsonObject Save(FestivalPlayer p, JsonNode? entries)
     {
-        return data.ValueKind == JsonValueKind.Undefined
-            ? "null"
-            : data.GetRawText();
+        // One client queue batch holds up to five records. Validate before overwriting any slot.
+        if (entries is not JsonArray { Count: >= 1 and <= 5 } rows) return FestivalData.Error();
+        foreach (var row in rows)
+        {
+            if (row is not JsonObject obj || ScriptRequest.UInt(obj["id"]) is < 1 or > 604 ||
+                !obj.ContainsKey("data") || !DreamCardPeriods.CanWrite(p, obj))
+                return FestivalData.Error();
+            var data = obj["data"];
+            var valid = obj.U("id") switch
+            {
+                601 => data is JsonObject archive && DreamCardActions.ValidArchive(archive) &&
+                    (DreamCardPeriods.Matches(p, 3, archive.U("LevelId")) ||
+                    !obj.ContainsKey("nOfflinePeriod") && DreamCardPeriods.LegacyBoard(p, archive.U("LevelId"))),
+                > 601 => data is JsonArray or JsonObject { Count: 0 },
+                _ => data is null or JsonObject or JsonArray { Count: 0 }
+            };
+            if (!valid) return FestivalData.Error();
+        }
+        // Original untagged clients also call SaveData4 during ordinary and
+        // challenge setup. Do not overwrite the item list of a suspended board.
+        if (rows.Count == 1 && rows[0].U("id") == 604 &&
+            MikuSB.GameServer.Game.Player.OfflineState.Read<FestivalRun>(p.Player, DreamCardActions.Slot).Mode is 1 or 2)
+            return new JsonObject();
+        foreach (var row in rows)
+        {
+            if (row.U("id") == 601) DreamCardActions.ClearReceipt(p);
+            p.Text(62, row.U("id"), row!["data"]?.ToJsonString() ?? "null");
+        }
+        return new JsonObject();
     }
-}
-
-internal sealed class DreamCardUpdateDataEntry
-{
-    [JsonPropertyName("id")]
-    public int Id { get; set; }
-
-    [JsonPropertyName("data")]
-    public JsonElement Data { get; set; }
 }

@@ -1,6 +1,8 @@
-﻿using MikuSB.Enums.Packet;
+using MikuSB.Enums.Packet;
 using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Community;
 using MikuSB.GameServer.Server.Packet;
+using MikuSB.GameServer.Server.CallGS.Handlers.Chapter;
 using MikuSB.TcpSharp;
 using MikuSB.Util;
 using System.Buffers;
@@ -14,6 +16,11 @@ public class Connection(Socket socket, IPEndPoint remote) : SocketConnection(soc
     private static readonly Logger Logger = new("GameServer");
 
     public PlayerInstance? Player { get; set; }
+    internal SettlementRetry? LastSettlement { get; set; }
+
+    // Console claims and packets can arrive from different threads for the same player.
+    // This gate is per session, never shared across players.
+    internal SemaphoreSlim PlayerActions { get; } = new(1, 1);
 
     private static readonly HashSet<string> DummyPacketNames =
     [
@@ -27,11 +34,27 @@ public class Connection(Socket socket, IPEndPoint remote) : SocketConnection(soc
         await ReceiveLoop();
     }
 
-    public override void Stop(bool isServerStop = false)
+    private int _stopped;
+
+    public override void Stop(bool isServerStop = false) => CloseConnection(isServerStop, false);
+
+    private void CloseConnection(bool isServerStop, bool transportLost)
     {
-        Player?.OnLogoutAsync();
-        SocketListener.UnregisterConnection(this);
-        base.Stop(isServerStop);
+        if (Interlocked.Exchange(ref _stopped, 1) != 0) return;
+        try
+        {
+            LocalReconnect.Detach(this, isServerStop || !transportLost);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Unable to retain disconnected session ({ex.GetType().Name}).");
+        }
+        finally
+        {
+            Player?.OnLogoutAsync();
+            SocketListener.UnregisterConnection(this);
+            base.Stop(isServerStop);
+        }
     }
 
     public static int GetInt32(byte[] buf, int index)
@@ -42,6 +65,7 @@ public class Connection(Socket socket, IPEndPoint remote) : SocketConnection(soc
 
     protected async Task ReceiveLoop()
     {
+        bool transportLost = false;
         try
         {
             var stream = new NetworkStream(Socket, ownsSocket: false);
@@ -81,15 +105,19 @@ public class Connection(Socket socket, IPEndPoint remote) : SocketConnection(soc
         {
             Logger.Info("ReceiveLoop cancelled");
         }
+        catch (Exception ex) when (ex is SocketException or IOException { InnerException: SocketException })
+        {
+            transportLost = !CancelToken.IsCancellationRequested;
+            Logger.Info($"ReceiveLoop disconnected ({ex.GetType().Name})");
+        }
         catch (Exception ex)
         {
             Logger.Info($"ReceiveLoop error: {ex}");
         }
         finally
         {
-            Socket.Close();
+            CloseConnection(false, transportLost);
         }
-        Stop();
     }
 
     private async Task HandlePacket(ushort opcode, byte[] payload)
@@ -108,7 +136,7 @@ public class Connection(Socket socket, IPEndPoint remote) : SocketConnection(soc
         {
             // Handle
             // Make sure session is ready for packets
-            var state = State;
+            await PlayerActions.WaitAsync();
             try
             {
                 await handler.OnHandle(this, payload, (ushort)DownStreamSeqNo);
@@ -116,6 +144,10 @@ public class Connection(Socket socket, IPEndPoint remote) : SocketConnection(soc
             catch (Exception e)
             {
                 Logger.Error(e.Message, e);
+            }
+            finally
+            {
+                PlayerActions.Release();
             }
             return;
         }

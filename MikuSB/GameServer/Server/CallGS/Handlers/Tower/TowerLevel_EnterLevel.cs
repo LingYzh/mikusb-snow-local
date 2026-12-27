@@ -1,4 +1,5 @@
 using MikuSB.Data;
+using MikuSB.Database;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -7,8 +8,6 @@ namespace MikuSB.GameServer.Server.CallGS.Handlers.Tower;
 [CallGSApi("TowerLevel_EnterLevel")]
 public class TowerLevel_EnterLevel : ICallGSHandler
 {
-    private static readonly Random Random = new();
-
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var req = JsonSerializer.Deserialize<TowerLevelEnterLevelParam>(param);
@@ -24,7 +23,10 @@ public class TowerLevel_EnterLevel : ICallGSHandler
             return;
         }
 
-        var rsp = $"{{\"nSeed\":{Random.Next(1, 1_000_000_000)}}}";
+        var seed = Random.Shared.Next(1, 1_000_000_000);
+        TowerProgress.Begin(connection.Player!, req.LevelId, seed);
+        DatabaseHelper.SaveDatabaseType(connection.Player!.Data);
+        var rsp = $"{{\"nSeed\":{seed}}}";
         await CallGSRouter.SendScript(connection, "TowerLevel_EnterLevel", rsp);
     }
 }

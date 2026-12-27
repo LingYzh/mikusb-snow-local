@@ -4,6 +4,7 @@ using MikuSB.Database;
 using MikuSB.Database.Inventory;
 using MikuSB.Enums.Item;
 using MikuSB.GameServer.Game.Player;
+using MikuSB.GameServer.Game.Weapon;
 using MikuSB.GameServer.Game.Support;
 using MikuSB.GameServer.Server.Packet.Send.Misc;
 
@@ -17,7 +18,7 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
     {
         if (genre != ItemTypeEnum.TYPE_WEAPON) return null;
         var weaponData = GameData.WeaponData.Values.FirstOrDefault(x => x.Genre == (int)genre && x.Detail == detail && x.Particular == particular && x.Level == level);
-        if (weaponData == null) return null;
+        if (weaponData == null || weaponData.IsClosed) return null;
 
         var templateId = GameResourceTemplateId.FromGdpl((uint)genre,detail,particular,level);
         var weaponInfo = new GameWeaponInfo
@@ -25,7 +26,7 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
             TemplateId = templateId,
             UniqueId = InventoryData.NextUniqueUid++,
             Level = weaponLevel,
-            Break = GetWeaponBreak(weaponLevel),
+            Break = GetWeaponBreak(weaponData, weaponLevel),
             ItemType = genre,
             ItemCount = 1
         };
@@ -36,15 +37,12 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
         return weaponInfo;
     }
 
-    private static uint GetWeaponBreak(uint level)
+    private static uint GetWeaponBreak(WeaponExcel template, uint level)
     {
-        if (level <= 20) return 1;
-        if (level <= 40) return 2;
-        if (level <= 60) return 3;
-        if (level <= 70) return 4;
-        if (level <= 80) return 5;
-        if (level <= 90) return 6;
-        return 7;
+        uint rank = template.InitBreak;
+        while (rank < 6 && WeaponUpgradePlan.MaxLevel(template.BreakLimitID, rank) is > 0 and var limit && level > limit)
+            ++rank;
+        return rank;
     }
 
     public GameWeaponInfo? GetWeaponItem(uint uniqueId)
@@ -69,7 +67,7 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
         var skinData = GameData.CardSkinData.Values.FirstOrDefault(x => x.Genre == (int)genre && x.Detail == detail && x.Particular == particular && x.Level == level);
         if (skinData == null) return null;
         var templateId = GameResourceTemplateId.FromGdpl((uint)genre,detail,particular,level);
-        if (InventoryData.Items.Values.Any(x => x.TemplateId == templateId)) return null;
+        if (InventoryData.Skins.Values.Any(x => x.TemplateId == templateId)) return null;
         var skinInfo = new GameSkinInfo
         {
             TemplateId = templateId,
@@ -122,11 +120,12 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
         return arInfo;
     }
 
-    public async ValueTask<GameSupportCardInfo?> AddSupportCardItem(uint detail, uint particular, uint level = 1, uint cardLevel = 1, bool sendPacket = true)
+    public async ValueTask<GameSupportCardInfo?> AddSupportCardItem(uint detail, uint particular, uint level = 1,
+        uint cardLevel = 1, bool sendPacket = true, Random? random = null)
     {
         const ItemTypeEnum genre = ItemTypeEnum.TYPE_SUPPORT;
         var spCard = GameData.SupportCardData.FirstOrDefault(x => x.Genre == (int)genre && x.Detail == detail && x.Particular == particular && x.Level == level);
-        if (spCard == null) return null;
+        if (spCard == null || spCard.IsClosed) return null;
         var templateId = GameResourceTemplateId.FromGdpl((uint)genre, detail, particular, level);
         cardLevel = Math.Clamp(cardLevel, 1, spCard.MaxLevel);
         var info = new GameSupportCardInfo
@@ -142,7 +141,7 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
         var affixCount = cardLevel >= spCard.MaxLevel ? spCard.TotalAffixCount : spCard.InitialAffixCount;
         for (int i = 0; i < affixCount && i < spCard.AffixPool.Count; i++)
         {
-            var (affixId, tier) = SupportAffixService.GenerateRandomAffix(spCard.AffixPool[i]);
+            var (affixId, tier) = SupportAffixService.GenerateRandomAffix(spCard.AffixPool[i], random: random);
             if (affixId == 0) continue;
             SupportAffixStateService.SetAffix(info, i + 1, affixId, tier);
         }
@@ -229,7 +228,7 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
         return monsterInfo;
     }
 
-    private static uint GetSuppliesMaxCount(SuppliesExcel suppliesData) =>
+    internal static uint GetSuppliesMaxCount(SuppliesExcel suppliesData) =>
         // Character fragments and the fragment-exchange extracts both use the
         // client-side 999,999 cap.  Keeping extracts at the generic 99,999
         // cap made a valid full-stack conversion silently lose most rewards.
@@ -382,9 +381,9 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
     public async ValueTask<BaseGameItemInfo?> AddWeaponPartItem(ItemTypeEnum genre, uint detail, uint particular, uint level = 1, bool sendPacket = true)
     {
         if (genre != ItemTypeEnum.TYPE_WEAPON_PART) return null;
-        var weaponPartData = GameData.WeaponPartsData.Values.FirstOrDefault(x => x.Genre == (int)genre && x.Detail == detail && x.Particular == particular && x.Level == level);
-        if (weaponPartData == null) return null;
         var templateId = GameResourceTemplateId.FromGdpl((uint)genre, detail, particular, level);
+        if (detail > ushort.MaxValue || particular > ushort.MaxValue || level > ushort.MaxValue ||
+            !GameData.WeaponParts.CanGrant(templateId)) return null;
         if (InventoryData.Items.Values.Any(x => x.TemplateId == templateId)) return null;
         var weaponPartInfo = new BaseGameItemInfo
         {
@@ -403,8 +402,8 @@ public class InventoryManager(PlayerInstance player) : BasePlayerManager(player)
     public async ValueTask<BaseGameItemInfo?> AddHouseFurnitureItem(ItemTypeEnum genre, uint detail, uint particular, uint level = 1, bool sendPacket = true)
     {
         if (genre != ItemTypeEnum.TYPE_HOUSE) return null;
-        var houseFurnitureData = GameData.DormGiftData.Values.FirstOrDefault(x => x.Genre == (int)genre && x.Detail == detail && x.Particular == particular && x.Level == level);
-        if (houseFurnitureData == null) return null;
+        if (detail > 255 || particular > 255 || level > 255 ||
+            !GameData.DormGiftData.ContainsKey(DormGiftExcel.Key((uint)genre, detail, particular, level))) return null;
         var templateId = GameResourceTemplateId.FromGdpl((uint)genre, detail, particular, level);
         if (InventoryData.Items.Values.Any(x => x.TemplateId == templateId)) return null;
         var furnitureInfo = new BaseGameItemInfo

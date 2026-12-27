@@ -1,13 +1,13 @@
 using MikuSB.Data;
-using MikuSB.Data.Excel;
-using MikuSB.Database;
+using MikuSB.Database.Inventory;
 using MikuSB.Enums.Item;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Reward;
 using MikuSB.GameServer.Server.Packet;
 using MikuSB.Proto;
+using MikuSB.GameServer.Game.Inventory;
+using MikuSB.GameServer.Server.CallGS.Handlers.Shop;
 using MikuSB.Util;
-using Newtonsoft.Json.Linq;
 using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Inventory;
@@ -15,18 +15,17 @@ namespace MikuSB.GameServer.Server.CallGS.Handlers.Inventory;
 internal static class ItemBoxService
 {
     private static readonly Logger Logger = new("ItemBox");
-    private static readonly Random Rng = new();
-    private static readonly object BoxConfigLock = new();
-    private static Dictionary<uint, List<BoxEntry>>? boxEntries;
 
     public static async Task OpenBoxAsync(Connection connection, string param)
     {
         var request = ParseObject(param);
         var itemId = ReadUInt(request?["Id"] ?? request?["nId"] ?? request?["ItemId"]);
-        var count = Math.Max(1u, ReadUInt(request?["Count"] ?? request?["nCount"]));
+        var countNode = request?["Count"] ?? request?["nCount"];
+        var count = countNode == null ? 1u : ReadUInt(countNode);
         var player = connection.Player!;
         var item = player.InventoryManager.GetNormalItem(itemId);
-        if (item == null || item.ItemType != ItemTypeEnum.TYPE_USEABLE ||
+        if (item == null || InventoryFlags.Protected(item) || InventoryExpiry.Expired(item, DateTimeOffset.UtcNow.ToUnixTimeSeconds()) ||
+            item.ItemType != ItemTypeEnum.TYPE_USEABLE ||
             !GameData.OtherItemData.TryGetValue(item.TemplateId, out var template) ||
             template.LuaType != "itembox")
         {
@@ -34,9 +33,17 @@ internal static class ItemBoxService
             return;
         }
 
-        count = Math.Min(count, item.ItemCount);
-        var awards = ResolveBoxAwards(template, count, request);
-        if (awards.Count == 0)
+        uint[]? selection = null;
+        int? group = null;
+        if (request?["tbSelect"] is JsonArray { Count: 1 } choices && choices[0] is JsonObject choice &&
+            choice["tbGDPLN"] is JsonArray row)
+        {
+            selection = row.Select(ReadUInt).ToArray();
+            if (choice.ContainsKey("nGroup"))
+                group = (int)ReadUInt(choice["nGroup"]);
+        }
+        var awards = count <= item.ItemCount ? ItemBoxRewards.Resolve(template.Param1, count, selection, group) : null;
+        if (awards == null || !FitsAvailableSpace(player, awards))
         {
             await SendError(connection, "Item_OpenBox");
             return;
@@ -45,171 +52,103 @@ internal static class ItemBoxService
         // Build one sync packet: consume the source first, then grant every
         // configured fixed/random/selected reward from item/box.json.
         var sync = new NtfSyncPlayer();
-        if (!RewardGrant.TryConsumeItem(player, sync, item.TemplateId, count))
+        using var receipt = new ShopReceipt(player);
+        if (!RewardGrant.TryConsumeItem(player, sync, item, count))
         {
             await SendError(connection, "Item_OpenBox");
             return;
         }
         await RewardGrant.GrantManyAsync(player, sync, awards);
-        RewardGrant.Save(player);
+        if (!receipt.Commit())
+        {
+            await SendError(connection, "Item_OpenBox");
+            return;
+        }
 
         var response = new JsonObject { ["tbAward"] = RewardGrant.ToAwardArray(awards) };
         Logger.Info($"OpenBox item={itemId} template={item.TemplateId} count={count} awards={awards.Count}");
         await CallGSRouter.SendScript(connection, "Item_OpenBox", response.ToJsonString(), sync);
     }
 
+    private static bool FitsAvailableSpace(PlayerInstance player, List<uint[]> awards)
+    {
+        foreach (var group in awards.Where(a => a[0] == 5).GroupBy(a => GameResourceTemplateId.FromGdpl(a)))
+        {
+            if (!GameData.SuppliesData.TryGetValue(group.Key, out var supply)) return false;
+            var have = player.InventoryManager.GetNormalItemByTemplateId(group.Key)?.ItemCount ?? 0;
+            if (have + group.Sum(a => (long)a[4]) > InventoryManager.GetSuppliesMaxCount(supply)) return false;
+        }
+        return true;
+    }
+
     public static async Task UseCashBoxAsync(Connection connection, uint itemId, uint count)
     {
         var player = connection.Player!;
-        var item = player.InventoryManager.GetNormalItem(itemId);
-        if (item == null || item.ItemType != ItemTypeEnum.TYPE_USEABLE ||
-            !GameData.OtherItemData.TryGetValue(item.TemplateId, out var template))
-        {
-            await connection.SendPacket(CmdIds.RspUseItem);
-            return;
-        }
-
-        count = Math.Min(Math.Max(1u, count), item.ItemCount);
-        uint moneyType;
-        uint amountPerItem;
-        string responseApi;
-        switch (template.LuaType)
-        {
-            case "vigor_box":
-                moneyType = 4;
-                amountPerItem = template.Param1;
-                responseApi = "VigorBox_Use";
-                break;
-            case "token_box":
-            case "cashbox":
-                moneyType = template.Param1;
-                amountPerItem = template.Param2;
-                responseApi = "TokenBox_Use";
-                break;
-            default:
-                await connection.SendPacket(CmdIds.RspUseItem);
-                return;
-        }
-
         var sync = new NtfSyncPlayer();
-        if (moneyType == 0 || amountPerItem == 0 ||
-            !RewardGrant.TryConsumeItem(player, sync, item.TemplateId, count))
+        using var receipt = new ShopReceipt(player);
+        var api = UseItems(player, sync, [itemId], count);
+        if (api != null && receipt.Commit())
         {
-            await connection.SendPacket(CmdIds.RspUseItem);
-            return;
+            await CallGSRouter.SendScript(connection, api, """{"tbAward":[]}""", sync);
         }
-
-        RewardGrant.GrantCash(player, sync, moneyType, checked(amountPerItem * count));
-        RewardGrant.Save(player);
-        var response = new JsonObject { ["tbAward"] = new JsonArray() };
-        Logger.Info($"UseCashBox item={itemId} template={item.TemplateId} count={count}");
-        await CallGSRouter.SendScript(connection, responseApi, response.ToJsonString(), sync);
         await connection.SendPacket(CmdIds.RspUseItem);
     }
 
-    private static List<List<uint>> ResolveBoxAwards(OtherItemExcel template, uint count, JsonObject? request)
+    internal static string? UseItems(PlayerInstance player, NtfSyncPlayer sync, IReadOnlyList<uint> ids,
+        uint count, bool vigorOnly = false, bool tokenOnly = false)
     {
-        var entries = LoadBoxEntries().GetValueOrDefault(template.Param1) ?? [];
-        var awards = new List<List<uint>>();
-        AddAwards(entries.Where(x => x.ObtainType.Equals("Fix", StringComparison.OrdinalIgnoreCase)), count, awards);
-
-        foreach (var group in entries.Where(x => x.ObtainType.Equals("Random", StringComparison.OrdinalIgnoreCase)).GroupBy(x => x.Group))
-        {
-            var chosen = PickWeighted(group.ToList());
-            if (chosen != null)
-                AddAward(chosen.Gdpln, count, awards);
-        }
-
-        foreach (var selected in ReadSelections(request))
-        {
-            var selectedEntry = entries.FirstOrDefault(x =>
-                x.ObtainType.Equals("Select", StringComparison.OrdinalIgnoreCase) &&
-                x.Gdpln.SequenceEqual(selected));
-            if (selectedEntry != null)
-                AddAward(selectedEntry.Gdpln, count, awards);
-        }
-
-        return awards;
-    }
-
-    private static void AddAwards(IEnumerable<BoxEntry> entries, uint count, List<List<uint>> awards)
-    {
-        foreach (var entry in entries)
-            AddAward(entry.Gdpln, count, awards);
-    }
-
-    private static void AddAward(IReadOnlyList<uint> reward, uint multiplier, List<List<uint>> awards)
-    {
-        if (reward.Count < 4)
-            return;
-        var row = reward.Take(5).ToList();
-        while (row.Count < 5)
-            row.Add(1);
-        row[4] = checked(Math.Max(1u, row[4]) * multiplier);
-        awards.Add(row);
-    }
-
-    private static BoxEntry? PickWeighted(List<BoxEntry> entries)
-    {
-        if (entries.Count == 0)
+        if (ids.Count == 0 || count == 0 || ids.Count > player.InventoryManager.InventoryData.Items.Count)
             return null;
-        var total = entries.Sum(x => Math.Max(1, x.Weight));
-        var roll = Rng.Next(total);
-        foreach (var entry in entries)
+        var items = new List<BaseGameItemInfo>();
+        var seen = new HashSet<uint>();
+        uint money = 0;
+        ulong amount = 0;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var id in ids)
         {
-            roll -= Math.Max(1, entry.Weight);
-            if (roll < 0)
-                return entry;
-        }
-        return entries[^1];
-    }
+            var item = player.InventoryManager.GetNormalItem(id);
+            if (item == null || item.ItemCount < count || !seen.Add(id) || InventoryFlags.Protected(item) ||
+                InventoryExpiry.Expired(item, now) ||
+                !GameData.OtherItemData.TryGetValue(item.TemplateId, out var template))
+                return null;
 
-    private static Dictionary<uint, List<BoxEntry>> LoadBoxEntries()
-    {
-        lock (BoxConfigLock)
-        {
-            if (boxEntries != null)
-                return boxEntries;
-
-            boxEntries = [];
-            var path = Path.Combine(ConfigManager.Config.Path.ResourcePath, "item", "box.json");
-            if (!File.Exists(path))
-                return boxEntries;
-
-            foreach (var row in JArray.Parse(File.ReadAllText(path)).OfType<JObject>())
+            if (!tokenOnly && template.LuaType == "vigor_box" && money is 0 or 4)
             {
-                var index = ReadUInt(row["Index"]);
-                var reward = row["GDPLN"] is JArray rewardTokens
-                    ? rewardTokens.Select(ReadUInt).ToList()
-                    : [];
-                if (index == 0 || reward.Count < 4)
-                    continue;
-                var entry = new BoxEntry(
-                    row.Value<string>("ObtainType") ?? "Fix",
-                    ReadInt(row["Group"], 1),
-                    ReadInt(row["Weight"], 1),
-                    reward);
-                if (!boxEntries.TryGetValue(index, out var entries))
-                    boxEntries[index] = entries = [];
-                entries.Add(entry);
+                money = 4;
+                amount += (ulong)template.Param1 * count;
             }
-
-            return boxEntries;
+            else if (!vigorOnly && (template.LuaType == "token_box" || !tokenOnly && ids.Count == 1 && template.LuaType == "cashbox") &&
+                     template.Param1 is > 0 and not 4 && (money == 0 || money == template.Param1))
+            {
+                money = template.Param1;
+                amount += (ulong)Math.Max(1u, template.Param2) * count;
+            }
+            else
+                return null;
+            if (amount > uint.MaxValue) return null;
+            items.Add(item);
         }
+        var owned = money == 4 ? player.Data.Vigor :
+            player.Data.Attrs.FirstOrDefault(a => a.Gid == RewardGrant.CashGroupId && a.Sid == money * 2 + 1)?.Val ?? 0;
+        if (money == 0 || amount == 0 || amount > uint.MaxValue - owned)
+            return null;
+        foreach (var item in items)
+            RewardGrant.TryConsumeItem(player, sync, item, count);
+        RewardGrant.GrantCash(player, sync, money, (uint)amount);
+        return money == 4 ? "VigorBox_Use" : "TokenBox_Use";
     }
 
-    private static IEnumerable<IReadOnlyList<uint>> ReadSelections(JsonObject? request)
+    internal static Task UseVigorList(Connection connection, string param)
     {
-        if (request?["tbSelect"] is not JsonArray selections)
-            yield break;
-        foreach (var node in selections.OfType<JsonObject>())
-        {
-            if (node["tbGDPLN"] is not JsonArray reward)
-                continue;
-            var values = reward.Select(ReadUInt).ToList();
-            if (values.Count >= 4)
-                yield return values;
-        }
+        const string api = "VigorBox_Use";
+        var player = connection.Player!;
+        var sync = new NtfSyncPlayer();
+        using var receipt = new ShopReceipt(player);
+        if (ParseObject(param)?["tbList"] is not JsonArray ids ||
+            UseItems(player, sync, ids.Select(ReadUInt).ToArray(), 1, vigorOnly: true) == null)
+            return SendError(connection, api);
+        if (!receipt.Commit()) return SendError(connection, api);
+        return CallGSRouter.SendScript(connection, api, """{"tbAward":[]}""", sync);
     }
 
     private static JsonObject? ParseObject(string raw)
@@ -224,33 +163,18 @@ internal static class ItemBoxService
             return 0;
         if (value.TryGetValue<uint>(out var u)) return u;
         if (value.TryGetValue<int>(out var i) && i > 0) return (uint)i;
-        if (value.TryGetValue<long>(out var l) && l > 0) return (uint)l;
+        if (value.TryGetValue<long>(out var l) && l is > 0 and <= uint.MaxValue) return (uint)l;
         return value.TryGetValue<string>(out var s) && uint.TryParse(s, out var parsed) ? parsed : 0;
-    }
-
-    private static uint ReadUInt(JToken? token)
-    {
-        if (token == null)
-            return 0;
-        return token.Type switch
-        {
-            JTokenType.Integer => token.Value<uint>(),
-            JTokenType.Float => (uint)Math.Max(0, token.Value<decimal>()),
-            JTokenType.String when uint.TryParse(token.Value<string>(), out var value) => value,
-            _ => 0
-        };
-    }
-
-    private static int ReadInt(JToken? token, int fallback)
-    {
-        var value = ReadUInt(token);
-        return value == 0 ? fallback : checked((int)value);
     }
 
     private static Task SendError(Connection connection, string api) =>
         CallGSRouter.SendScript(connection, api, "{\"sErr\":\"error.BadParam\"}");
+}
 
-    private sealed record BoxEntry(string ObtainType, int Group, int Weight, List<uint> Gdpln);
+[CallGSApi("VigorBox_Use")]
+public sealed class VigorBox_Use : ICallGSHandler
+{
+    public Task Handle(Connection connection, string param, ushort seqNo) => ItemBoxService.UseVigorList(connection, param);
 }
 
 [CallGSApi("Item_OpenBox")]
@@ -265,6 +189,8 @@ public class HandlerReqUseItem : Handler
     public override Task OnHandle(Connection connection, byte[] data, ushort seqNo)
     {
         var request = ReqUseItem.Parser.ParseFrom(data);
-        return ItemBoxService.UseCashBoxAsync(connection, (uint)request.Id, request.Count);
+        return request.Id > uint.MaxValue
+            ? connection.SendPacket(CmdIds.RspUseItem)
+            : ItemBoxService.UseCashBoxAsync(connection, (uint)request.Id, request.Count);
     }
 }

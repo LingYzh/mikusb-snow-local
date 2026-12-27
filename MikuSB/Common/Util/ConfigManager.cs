@@ -41,15 +41,19 @@ public static class ConfigManager
             SaveData(Config, ConfigFilePath);
         }
 
-        using (var stream = file.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-        using (var reader = new StreamReader(stream))
-        {
-            var json = reader.ReadToEnd();
-            Config = JsonConvert.DeserializeObject<ConfigContainer>(json)!;
-        }
+        Config = ReadConfig();
+    }
 
-        Config.Loader.Arguments = NormalizeLoaderArguments(Config.Loader.Arguments);
-        SaveData(Config, ConfigFilePath);
+    // A client launch (including the in-server command) must never reload the active listener
+    // configuration or persist temporary ports and additional command-line arguments.
+    public static ConfigContainer ReadConfig()
+    {
+        using var stream = new FileStream(ConfigFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        var config = JsonConvert.DeserializeObject<ConfigContainer>(reader.ReadToEnd())
+            ?? throw new InvalidDataException("Empty Config.json.");
+        config.Loader.Arguments = NormalizeLoaderArguments(config.Loader.Arguments);
+        return config;
     }
 
     private static string[] NormalizeLoaderArguments(string[]? arguments)

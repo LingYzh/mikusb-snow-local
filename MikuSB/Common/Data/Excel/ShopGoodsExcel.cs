@@ -23,6 +23,35 @@ public class ShopGoodsExcel : ExcelResource
     [JsonIgnore] public uint LimitType => JsonTokenLists.ReadUInt(LimitTypeRaw);
     [JsonIgnore] public uint LimitNum => JsonTokenLists.ReadUInt(LimitNumRaw);
     [JsonIgnore] public uint Weight => JsonTokenLists.ReadUInt(WeightRaw);
+    [JsonIgnore] public bool Deliverable { get; private set; } = true;
+
+    public override void AfterAllDone()
+    {
+        var item = Gdpln;
+        if (item is not [var genre, var detail, var particular, var level, > 0])
+        {
+            Deliverable = false;
+            return;
+        }
+        var id = GameResourceTemplateId.FromGdpl(item);
+        // Check the catalog once at startup, after every item template has loaded.
+        bool Matches(uint g, uint d, uint p, uint l) =>
+            genre == g && detail == d && particular == p && level == l;
+        Deliverable = genre switch
+        {
+            1 => GameData.CardData.Values.Any(i => Matches(i.Genre, i.Detail, i.Particular, i.Level)),
+            2 => GameData.WeaponData.Values.Any(i => Matches(i.Genre, i.Detail, i.Particular, i.Level) && !i.IsClosed),
+            3 => GameData.SupportCardData.Any(i => Matches(i.Genre, i.Detail, i.Particular, i.Level) && !i.IsClosed),
+            4 => GameData.OtherItemData.ContainsKey(id),
+            5 => GameData.SuppliesData.ContainsKey(id),
+            6 => GameData.WeaponParts.CanGrant(id),
+            7 => GameData.CardSkinData.Values.Any(i => Matches(i.Genre, i.Detail, i.Particular, i.Level)),
+            16 => GameData.ProfileData.Values.Any(i => Matches(i.Genre, i.Detail, i.Particular, i.Level)),
+            17 => GameData.WeaponSkinData.Values.Any(i => Matches(i.Genre, i.Detail, i.Particular, i.Level)),
+            22 or 23 => GameData.HousePhotoTemplates.Contains(id),
+            _ => true
+        };
+    }
 
     public override uint GetId() => GoodsId == 0 ? ShopId : GoodsId;
 

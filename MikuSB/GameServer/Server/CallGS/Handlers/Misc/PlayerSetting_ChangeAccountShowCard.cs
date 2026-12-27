@@ -1,51 +1,23 @@
-using MikuSB.Database;
-using MikuSB.Enums.Player;
+using System.Text.Json.Nodes;
 using MikuSB.GameServer.Game.Player;
-using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Misc;
 
 [CallGSApi("PlayerSetting_ChangeAccountShowCard")]
 public sealed class PlayerSetting_ChangeAccountShowCard : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<ChangeAccountShowItemParam>(param);
-        var player = connection.Player!;
-        if (req == null ||
-            !AccountPresentationPolicy.TryGetCharacterCollectionSlot(req.Index, out var slot))
-        {
-            await CallGSRouter.SendScript(connection, "PlayerSetting_ChangeAccountShowCard", "{}");
-            return;
-        }
+        const string api = nameof(PlayerSetting_ChangeAccountShowCard);
+        var request = ScriptRequest.Parse(param);
+        if (!AccountPresentationPolicy.TryGetCharacterCollectionSlot(ScriptRequest.UInt(request?["nIndex"]), out var slot) ||
+            request?["nItemID"] is not JsonValue item || !item.TryGetValue<long>(out var value))
+            return PresentationChange.Reject(connection, api);
 
-        var character = player.CharacterManager.GetCharacterByGUID(req.ItemId);
-        if (character == null)
-        {
-            await CallGSRouter.SendScript(connection, "PlayerSetting_ChangeAccountShowCard", "{}");
-            return;
-        }
-
-        player.SetShowItem((int)slot, character.Guid);
-        DatabaseHelper.SaveDatabaseType(player.Data);
-
-        var sync = new NtfSyncPlayer();
-        sync.ShowItems.AddRange(player.Data.ShowItems);
-        await CallGSRouter.SendScript(
-            connection,
-            "PlayerSetting_ChangeAccountShowCard",
-            ProfileSettingResponsePolicy.SuccessPayload,
-            sync);
+        // SelectRole sends -1 when the player clicks the selected entry again.
+        if (value == -1) return PresentationChange.Show(connection, api, (slot, 0));
+        if (value is <= 0 or > uint.MaxValue || PresentationChange.Card(connection.Player!, (uint)value) == null)
+            return PresentationChange.Reject(connection, api);
+        return PresentationChange.Show(connection, api, (slot, (uint)value));
     }
-}
-
-internal sealed class ChangeAccountShowItemParam
-{
-    [JsonPropertyName("nIndex")]
-    public uint Index { get; set; }
-
-    [JsonPropertyName("nItemID")]
-    public uint ItemId { get; set; }
 }

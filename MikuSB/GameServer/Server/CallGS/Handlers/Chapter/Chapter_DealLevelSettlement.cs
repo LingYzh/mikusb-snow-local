@@ -1,11 +1,9 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using MikuSB.GameServer.Game.BossPvp;
 using MikuSB.Proto;
+using MikuSB.GameServer.Server.CallGS.Handlers.Activity;
 using MikuSB.GameServer.Server.CallGS.Handlers.DreamCard;
 using MikuSB.GameServer.Server.CallGS.Handlers.Tower;
-using MikuSB.GameServer.Server.CallGS.Handlers.VirCapture;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Chapter;
 
@@ -14,44 +12,61 @@ public class Chapter_DealLevelSettlement : ICallGSHandler
 {
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<DealLevelSettlementParam>(param);
-        var (payload, extraSync) = await BuildSettlementPayload(connection, req?.SCmd, req?.TbParam);
+        var req = ScriptRequest.Parse(param);
+        var command = ScriptRequest.Text(req?["sCmd"]);
+        if (command == "Chapter_LevelSettle") command = "Chapter_LevelSettlement";
+        var result = await BuildSettlementPayload(connection, command, req?["tbParam"]);
         var response = new JsonObject
         {
-            ["sCmd"] = req?.SCmd ?? "Chapter_LevelSettlement",
-            ["tbParam"] = payload
+            // An unreadable envelope (including duplicate keys) has no safe callback target.
+            ["tbParam"] = req == null ? new JsonArray() :
+                result?.Payload ?? new JsonObject { ["sErr"] = "error.BadParam", ["sError"] = "error.BadParam" }
         };
+        // Reconnect.Received_SettleInfo clears its retry timer after dispatch. An unknown sCmd would throw first.
+        if (result.HasValue) response["sCmd"] = command;
 
-        await CallGSRouter.SendScript(connection, "Chapter_DealLevelSettlement", response.ToJsonString(), extraSync!);
+        var reply = response.ToJsonString();
+        var sync = result?.ExtraSync;
+        var now = Environment.TickCount64;
+        if (command is "Chapter_LevelSettlement" or "Daily_LevelSettlement" or "Role_LevelSettlement" or "Chapter_NewPrologueSettlement" &&
+            (result?.Payload is JsonArray { Count: 0 } || result?.Payload is JsonObject prologue && prologue["tbShowAward"] is JsonArray { Count: 0 }) &&
+            SettlementRetry.Find(connection, param, now) is { } previous)
+            reply = previous.Reply;
+        if (result?.Payload is JsonArray || result?.Payload is JsonObject payload &&
+            payload["sErr"] == null && payload["sError"] == null &&
+            payload["err"] == null && payload["sErrTip"] == null)
+            sync = SettlementRetry.Recover(connection, param, reply, sync, now);
+        await CallGSRouter.SendScript(connection, "Chapter_DealLevelSettlement", reply, sync!);
     }
 
-    private static async Task<(JsonNode Payload, NtfSyncPlayer? ExtraSync)> BuildSettlementPayload(
+    private static async Task<(JsonNode Payload, NtfSyncPlayer? ExtraSync)?> BuildSettlementPayload(
         Connection connection, string? sCmd, JsonNode? tbParam)
     {
-        if (string.Equals(sCmd, "Chapter_LevelSettlement", StringComparison.Ordinal) ||
-            string.Equals(sCmd, "Daily_LevelSettlement", StringComparison.Ordinal) ||
-            string.Equals(sCmd, "Role_LevelSettlement", StringComparison.Ordinal) ||
-            string.Equals(sCmd, "Chapter_LevelSettle", StringComparison.Ordinal))
-        {
-            return await StageSettlement.GrantAsync(connection.Player!, tbParam, wrapShowAward: false);
-        }
+        if (string.IsNullOrEmpty(sCmd) || tbParam == null)
+            return null;
 
-        if (string.Equals(sCmd, "Chapter_NewPrologueSettlement", StringComparison.Ordinal))
-        {
-            return await StageSettlement.GrantAsync(connection.Player!, tbParam, wrapShowAward: true);
-        }
+        if (string.Equals(sCmd, "GachaTry_LevelSettlement", StringComparison.Ordinal))
+            return await GachaTry_LevelSettlement.Settle(connection.Player!, tbParam as JsonObject);
+
+        if (sCmd is "Chapter_LevelSettlement" or "Daily_LevelSettlement" or "Role_LevelSettlement" or
+            "Chapter_NewPrologueSettlement")
+            return await StageAttempt.Settle(connection.Player!, sCmd, tbParam);
 
         if (string.Equals(sCmd, "BossPvpLogic_LevelSettlement", StringComparison.Ordinal))
         {
-            var normalized = NormalizeBossPvpSettlement(tbParam);
-            var (response, sync) = BossPvpService.HandleSettlement(connection.Player!, normalized);
+            var (response, sync) = BossPvpService.FinishAttempt(connection.Player!, tbParam, won: true);
             return (response, sync);
         }
 
         if (string.Equals(sCmd, "BossPvpLogic_LevelFail", StringComparison.Ordinal))
         {
-            var (response, sync) = BossPvpService.HandleFail(connection.Player!, tbParam);
+            var (response, sync) = BossPvpService.FinishAttempt(connection.Player!, tbParam, won: false);
             return (response, sync);
+        }
+
+        if (string.Equals(sCmd, "TowerLevel_LevelFail", StringComparison.Ordinal))
+        {
+            return TowerLevel_LevelFail.HandleFailure(connection.Player!, tbParam?.ToJsonString() ?? "{}");
         }
 
         if (string.Equals(sCmd, "TowerLevel_LevelSettlement", StringComparison.Ordinal))
@@ -62,15 +77,12 @@ public class Chapter_DealLevelSettlement : ICallGSHandler
 
         if (string.Equals(sCmd, "TowerEventChapter_LevelSettlement", StringComparison.Ordinal))
         {
-            var (response, sync) = TowerEventChapter_LevelSettlement.HandleSettlement(connection.Player!, tbParam);
+            var (response, sync) = await TowerEventChapter_LevelSettlement.HandleSettlement(connection.Player!, tbParam);
             return (response, sync);
         }
 
-        if (string.Equals(sCmd, "VirCaptureTower_LevelSettlement", StringComparison.Ordinal))
-        {
-            var (response, sync) = VirCaptureTower_LevelSettlement.HandleSettlement(connection.Player!, tbParam);
-            return (response, sync);
-        }
+        if (CallGSRouter.FindSettlement(sCmd) is { } action)
+            return await action.Execute(connection.Player!, sCmd, tbParam);
 
         if (string.Equals(sCmd, "DreamCard_LevelSettlement", StringComparison.Ordinal))
         {
@@ -78,31 +90,7 @@ public class Chapter_DealLevelSettlement : ICallGSHandler
             return (response, sync);
         }
 
-        return (tbParam?.DeepClone() ?? new JsonObject(), null);
+        return null;
     }
 
-    private static JsonNode? NormalizeBossPvpSettlement(JsonNode? tbParam)
-    {
-        if (tbParam is not JsonObject obj)
-            return tbParam;
-
-        var clone = obj.DeepClone() as JsonObject ?? obj;
-        if (clone.TryGetPropertyValue("ResidueTime", out var residueNode) &&
-            residueNode is JsonValue residueValue &&
-            residueValue.TryGetValue<double>(out var residueTime))
-        {
-            clone["ResidueTime"] = (int)Math.Max(0, Math.Round(residueTime, MidpointRounding.AwayFromZero));
-        }
-
-        return clone;
-    }
-}
-
-internal sealed class DealLevelSettlementParam
-{
-    [JsonPropertyName("sCmd")]
-    public string? SCmd { get; set; }
-
-    [JsonPropertyName("tbParam")]
-    public JsonNode? TbParam { get; set; }
 }

@@ -1,60 +1,91 @@
+using MikuSB.Data;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.House;
+using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
 using System.Text.Json.Nodes;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.House;
 
 [HouseFunc("SetPlayerRingInfo")]
-public class SetPlayerRingInfo : IHouseFuncHandler
+public sealed class SetPlayerRingInfo : IHouseFuncHandler
 {
-    public async Task Handle(Connection connection, string param)
+    public Task Handle(Connection connection, string param)
     {
         var root = HouseJson.ParseObject(param);
-        if (root == null) return;
-
-        var ringId = HouseJson.NumField(root, "RingId");
-        var ringPos = HouseJson.NumField(root, "RingPos");
-        var ringOffset = HouseJson.NumField(root, "RingOffset");
-        var sync = new NtfSyncPlayer();
-        if (ringPos is >= 1 and <= 10 && ringOffset is >= 0 and <= 2)
+        var ring = HouseJson.UInt(root?["RingId"], uint.MaxValue);
+        var pos = HouseJson.UInt(root?["RingPos"]);
+        var offset = root?.ContainsKey("RingOffset") == true ? HouseJson.UInt(root["RingOffset"], uint.MaxValue) : 0;
+        var reply = new JsonObject { ["RingId"] = ring, ["RingPos"] = pos, ["RingOffset"] = offset };
+        var changes = new Dictionary<uint, uint>();
+        if (pos is >= 1 and <= 10 && offset <= 2 && (ring == 0 || OwnsRing(connection, ring)))
         {
-            var sid = HouseAttr.PlayerRingInfoSidBase + (uint)ringPos;
-            var prev = HouseAttr.Read(connection.Player!, sid);
-            var shift = ringOffset * 10;
-            var mask = ~(0x3ffu << shift);
-            var next = (prev & mask) | (((uint)ringId & 0x3ffu) << shift);
-            await HouseAttr.SetAsync(connection, sid, next, sync, deleteIfZero: true, sendImmediate: true);
+            // One owned ring occupies one slot across both hands. Preserve both neighbouring slots.
+            var target = HouseAttr.PlayerRingInfoSidBase + pos;
+            for (var sid = HouseAttr.PlayerRingInfoSidBase + 1; sid <= HouseAttr.PlayerRingInfoSidBase + 10; ++sid)
+            {
+                var before = HouseAttr.Read(connection.Player!, sid);
+                var next = before;
+                if (ring != 0)
+                    for (var shift = 0; shift <= 20; shift += 10)
+                        if (((before >> shift) & 1023) == ring)
+                            next &= ~(1023u << shift);
+                if (sid == target)
+                {
+                    var shift = (int)offset * 10;
+                    next = (next & ~(1023u << shift)) | (ring << shift);
+                }
+                if (sid == target || before != next)
+                    changes[sid] = next;
+            }
         }
+        return HouseAttr.CommitChoice(connection, "SetPlayerRingInfo", reply, changes);
+    }
 
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Synthesize(root), sync);
+    private static bool OwnsRing(Connection connection, uint id)
+    {
+        if (id > 50) return false;
+        var row = LocalTables.Rows("house/ring_item").FirstOrDefault(r => LocalTables.Value(r, "GirlId") == id);
+        if (row == null) return false;
+        var gdpl = LocalTables.Numbers(row["tbGDPL"]);
+        return gdpl.Length == 4 &&
+            connection.Player!.InventoryManager.GetSkinItemByTemplateId(GameResourceTemplateId.FromGdpl(gdpl)) != null;
     }
 }
 
 [HouseFunc("ReadGirlLoveStory")]
-public class ReadGirlLoveStory : IHouseFuncHandler
+[HouseFunc("GetGirlExLoveReward")]
+[HouseFunc("GetHouseLevelReward")]
+public sealed class ReadGirlLoveStory : IHouseFuncHandler
 {
     public async Task Handle(Connection connection, string param)
     {
-        var root = HouseJson.ParseObject(param);
-        if (root == null) return;
-
-        var girlId = HouseJson.NumField(root, "GirlId");
-        var index = HouseJson.NumField(root, "Index");
+        if (HouseJson.ParseObject(param) is not { } request)
+            return;
+        var player = connection.Player!;
         var sync = new NtfSyncPlayer();
-        if (girlId > 0 && index is >= 0 and <= 30)
+        var house = new OfflineHouse(player, sync);
+        var name = request["FuncName"]!.GetValue<string>();
+        var response = new JsonObject();
+        uint[][] awards;
+        if (name == "GetHouseLevelReward")
         {
-            var sid = (uint)(girlId * 50 + 2);
-            var prev = HouseAttr.Read(connection.Player!, sid);
-            var next = prev | (1u << index);
-            await HouseAttr.SetAsync(connection, sid, next, sync, sendImmediate: true);
+            var level = HouseJson.UInt(request["Level"]);
+            awards = await house.ClaimLevel(level);
+            response["Level"] = level;
         }
-
-        var rsp = new JsonObject
+        else
         {
-            ["GirlId"] = girlId,
-            ["Index"] = index,
-            ["tbReward"] = new JsonArray(),
-            ["FuncName"] = "ReadGirlLoveStorySuccess"
-        };
-        await CallGSRouter.SendScript(connection, "House_Request", HouseRequestScript.Success(rsp), sync);
+            var girl = HouseJson.UInt(request["GirlId"]);
+            var index = HouseJson.UInt(request["Index"]);
+            awards = name == "GetGirlExLoveReward" ? await house.ClaimReturnGift(girl) : await house.ClaimStory(girl, index);
+            response["GirlId"] = girl;
+            response["Index"] = index;
+        }
+        if (house.Changed)
+            RewardGrant.Save(player);
+        response[name == "GetGirlExLoveReward" ? "tbRewards" : "tbReward"] = RewardGrant.ToAwardArray(awards);
+        await CallGSRouter.SendScript(connection, "House_Request",
+            HouseRequestScript.Reply(name, awards.Length > 0, response), sync);
     }
 }

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "LocalPorts.h"
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "mswsock.lib")
@@ -234,7 +235,7 @@ static void LogSockAddr(const char* api, const struct sockaddr* name, int namele
     if (name->sa_family == AF_INET && namelen >= (int)sizeof(struct sockaddr_in)) {
         const struct sockaddr_in* sin = (const struct sockaddr_in*)name;
         unsigned short port = ntohs(sin->sin_port);
-        if (port == 18888) return;
+        if (port == LocalPorts::Proxy) return;
         Log("[MikuSB-Patch] %s AF_INET %s:%d", api, inet_ntoa(sin->sin_addr), port);
         return;
     }
@@ -265,43 +266,43 @@ static void RedirectSockAddr(struct sockaddr_in* sin) {
     // GameServer port redirection (5200, 5100, 5201, 21000, 21001)
     if (port == 5200 || port == 5100 || port == 5201 || port == 21000 || port == 21001) {
         sin->sin_addr.s_addr = localIp;
-        sin->sin_port = htons(21000);
-        Log("[MikuSB-Patch] Redirect GameServer TCP: %s:%d -> 127.0.0.1:21000", origIp, port);
+        sin->sin_port = htons(LocalPorts::Game);
+        Log("[MikuSB-Patch] Redirect GameServer TCP: %s:%d -> 127.0.0.1:%d", origIp, port, LocalPorts::Game);
         return;
     }
 
-    // HTTPS / SDK Ports. 18443 is getGameConfig; fold it onto 13443 so login
-    // still works if Hyper-V excluded 18443 or Kestrel did not bind it.
+    // Existing local SDK endpoints share the HTTPS port of this session.
     if (port == 18443) {
         sin->sin_addr.s_addr = localIp;
-        sin->sin_port = htons(13443);
-        Log("[MikuSB-Patch] Redirect SDK HTTPS: port 18443 -> 127.0.0.1:13443");
+        sin->sin_port = htons(LocalPorts::Login);
+        Log("[MikuSB-Patch] Redirect SDK HTTPS: port 18443 -> 127.0.0.1:%d", LocalPorts::Login);
         return;
     }
     if (port == 11443 || port == 13443 || port == 19443 || port == 31443) {
         sin->sin_addr.s_addr = localIp;
-        Log("[MikuSB-Patch] Redirect SDK HTTPS: port %d -> 127.0.0.1:%d", port, port);
+        sin->sin_port = htons(LocalPorts::Login);
+        Log("[MikuSB-Patch] Redirect SDK HTTPS: port %d -> 127.0.0.1:%d", port, LocalPorts::Login);
         return;
     }
 
     if (port == 80) {
         sin->sin_addr.s_addr = localIp;
-        sin->sin_port = htons(21500);
-        Log("[MikuSB-Patch] Redirect HTTP: port 80 -> 127.0.0.1:21500");
+        sin->sin_port = htons(LocalPorts::Http);
+        Log("[MikuSB-Patch] Redirect HTTP: port 80 -> 127.0.0.1:%d", LocalPorts::Http);
         return;
     }
 
     if (port == 443) {
         sin->sin_addr.s_addr = localIp;
-        sin->sin_port = htons(13443);
-        Log("[MikuSB-Patch] Redirect HTTPS: port 443 -> 127.0.0.1:13443");
+        sin->sin_port = htons(LocalPorts::Login);
+        Log("[MikuSB-Patch] Redirect HTTPS: port 443 -> 127.0.0.1:%d", LocalPorts::Login);
         return;
     }
 
     if (port == 893) {
         sin->sin_addr.s_addr = localIp;
-        sin->sin_port = htons(31443);
-        Log("[MikuSB-Patch] Redirect BI: port 893 -> 127.0.0.1:31443");
+        sin->sin_port = htons(LocalPorts::Login);
+        Log("[MikuSB-Patch] Redirect BI: port 893 -> 127.0.0.1:%d", LocalPorts::Login);
         return;
     }
 
@@ -310,8 +311,8 @@ static void RedirectSockAddr(struct sockaddr_in* sin) {
     unsigned char b2 = (unsigned char)((sin->sin_addr.s_addr >> 8) & 0xFF);
     if ((b1 == 42 && b2 == 192) || (b1 == 124 && b2 == 156) || (b1 == 43 && b2 == 129) || (b1 == 150 && b2 == 109)) {
         sin->sin_addr.s_addr = localIp;
-        sin->sin_port = htons(21000);
-        Log("[MikuSB-Patch] Redirect Official IP range (%d.%d.*.*) -> 127.0.0.1:21000", b1, b2);
+        sin->sin_port = htons(LocalPorts::Game);
+        Log("[MikuSB-Patch] Redirect Official IP range (%d.%d.*.*) -> 127.0.0.1:%d", b1, b2, LocalPorts::Game);
     }
 }
 
@@ -324,10 +325,10 @@ static BOOL PatchSockaddrBytes(BYTE* p, ULONG remaining) {
     BOOL gamePort = (port == 5200 || port == 5100 || port == 5201 || port == 21000 || port == 21001);
     BOOL officialIp = (b1 == 42 && b2 == 192) || (b1 == 124 && b2 == 156) || (b1 == 43 && b2 == 129) || (b1 == 150 && b2 == 109);
     if (!gamePort && !officialIp) return FALSE;
-    if (p[4] == 127 && p[5] == 0 && p[6] == 0 && p[7] == 1 && port == 21000) return FALSE;
-    Log("[MikuSB-Patch] AFD rewrite %d.%d.%d.%d:%d -> 127.0.0.1:21000", p[4], p[5], p[6], p[7], port);
-    p[2] = 0x52;
-    p[3] = 0x08;
+    if (p[4] == 127 && p[5] == 0 && p[6] == 0 && p[7] == 1 && port == LocalPorts::Game) return FALSE;
+    Log("[MikuSB-Patch] AFD rewrite %d.%d.%d.%d:%d -> 127.0.0.1:%d", p[4], p[5], p[6], p[7], port, LocalPorts::Game);
+    p[2] = static_cast<unsigned char>(LocalPorts::Game >> 8);
+    p[3] = static_cast<unsigned char>(LocalPorts::Game & 255);
     p[4] = 127;
     p[5] = 0;
     p[6] = 0;
@@ -473,7 +474,7 @@ static int WSAAPI Hook_connect(SOCKET s, const struct sockaddr *name, int namele
     if (redirected.ss_family == AF_INET) {
         struct sockaddr_in* sin = (struct sockaddr_in*)&redirected;
         unsigned short port = ntohs(sin->sin_port);
-        if (port != 18888 || (ret != 0 && wsa != 10035 && wsa != 10036))
+        if (port != LocalPorts::Proxy || (ret != 0 && wsa != 10035 && wsa != 10036))
             Log("[MikuSB-Patch] connect() -> %s:%d result=%d wsa=%d",
                 inet_ntoa(sin->sin_addr), port, ret, wsa);
     }
@@ -856,7 +857,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         InstallConnectExHook();
         PatchAllModules();
         CreateThread(NULL, 0, WatcherThread, NULL, 0, NULL);
-        Log("[MikuSB-Patch] Full interceptor v4.3 (no ord30 smash, 18443->13443) initialized successfully.");
+        Log("[MikuSB-Patch] Full interceptor v4.3 (no ord30 smash, session ports) initialized successfully.");
     }
     return TRUE;
 }

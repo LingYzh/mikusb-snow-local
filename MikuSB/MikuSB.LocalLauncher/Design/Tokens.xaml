@@ -1,0 +1,59 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <FontFamily x:Key="BodyFace">Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
+    <FontFamily x:Key="DisplayFace">Bahnschrift, Segoe UI, Microsoft YaHei UI</FontFamily>
+    <FontFamily x:Key="ConsoleFace">Cascadia Mono, Consolas, Microsoft YaHei UI</FontFamily>
+    <SolidColorBrush x:Key="SelectionTint" Color="#E4F1FF"/>
+    <SolidColorBrush x:Key="SelectionLine" Color="#76AAE1"/>
+    <SolidColorBrush x:Key="ConsoleBase" Color="#12273F"/>
+    <SolidColorBrush x:Key="ConsoleHeader" Color="#1A3451"/>
+    <SolidColorBrush x:Key="ConsoleText" Color="#E3F0FF"/>
+    <SolidColorBrush x:Key="ConsoleMuted" Color="#BDCEE2"/>
+    <SolidColorBrush x:Key="ConsoleTabFill" Color="#375675"/>
+    <SolidColorBrush x:Key="RailIdle" Color="#8199B4"/>
+    <SolidColorBrush x:Key="RailHover" Color="#50779E"/>
+    <SolidColorBrush x:Key="Ink" Color="#122640"/>
+    <SolidColorBrush x:Key="Subtle" Color="#536780"/>
+    <SolidColorBrush x:Key="Muted" Color="#62748A"/>
+    <SolidColorBrush x:Key="Primary" Color="#E64A25"/>
+    <SolidColorBrush x:Key="Ember" Color="#FF6035"/>
+    <SolidColorBrush x:Key="BorderLine" Color="#DCE5EF"/>
+    <SolidColorBrush x:Key="Panel" Color="#F9FBFF"/>
+    <SolidColorBrush x:Key="Pale" Color="#EBF2FB"/>
+    <SolidColorBrush x:Key="GlyphInk" Color="#234568"/>
+    <SolidColorBrush x:Key="Blue" Color="#1968BC"/>
+    <SolidColorBrush x:Key="Ready" Color="#087957"/>
+    <SolidColorBrush x:Key="Idle" Color="#546C87"/>
+    <SolidColorBrush x:Key="Warn" Color="#A75205"/>
+    <SolidColorBrush x:Key="Danger" Color="#B83B23"/>
+    <LinearGradientBrush x:Key="RunningFill" StartPoint="0,0" EndPoint="1,0.25">
+        <GradientStop Offset="0" Color="#08795D"/>
+        <GradientStop Offset="1" Color="#096950"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="ActionFill" StartPoint="0,0" EndPoint="1,0.25">
+        <GradientStop Offset="0" Color="#FB6232"/>
+        <GradientStop Offset="1" Color="#EC4425"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="DockSurface" StartPoint="0,0" EndPoint="0.9,1">
+        <GradientStop Offset="0" Color="#FAFFFFFF"/>
+        <GradientStop Offset="1" Color="#F2F4F8FF"/>
+    </LinearGradientBrush>
+    <DropShadowEffect x:Key="DockShadow" Color="#173F72" ShadowDepth="7" BlurRadius="30" Opacity="0.22"/>
+    <DropShadowEffect x:Key="ActionShadow" Color="#D63816" ShadowDepth="5" BlurRadius="15" Opacity="0.24"/>
+    <DropShadowEffect x:Key="FloatingShadow" Color="#153452" ShadowDepth="4" BlurRadius="24" Opacity="0.20"/>
+    <CornerRadius x:Key="RadiusSmall">8</CornerRadius>
+    <CornerRadius x:Key="RadiusMedium">12</CornerRadius>
+    <CornerRadius x:Key="RadiusLarge">18</CornerRadius>
+    <Thickness x:Key="PanePadding">30,24</Thickness>
+    <Thickness x:Key="ControlPadding">14,9</Thickness>
+    <Duration x:Key="EaseTime">0:0:0.16</Duration>
+    <Duration x:Key="MotionEnter">0:0:0.21</Duration>
+    <Duration x:Key="MotionExit">0:0:0.13</Duration>
+    <Duration x:Key="MotionQuick">0:0:0.14</Duration>
+    <SolidColorBrush x:Key="VeilBrush" Color="#80112641"/>
+    <SolidColorBrush x:Key="HelpSurface" Color="#96FFFFFF"/>
+    <GridLength x:Key="ToolColumn">356</GridLength>
+    <Thickness x:Key="DetailRowPadding">13,9,13,10</Thickness>
+    <Thickness x:Key="DetailRowSpacing">0,3,0,0</Thickness>
+    <Thickness x:Key="DockInset">45,0,54,26</Thickness>
+</ResourceDictionary>

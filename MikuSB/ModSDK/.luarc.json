@@ -1,0 +1,14 @@
+{
+  "runtime.version": "Lua 5.3",
+  "runtime.builtin": {
+    "bit32": "disable",
+    "coroutine": "disable",
+    "debug": "disable",
+    "io": "disable",
+    "os": "disable",
+    "package": "disable"
+  },
+  "workspace.library": ["./types"],
+  "workspace.ignoreDir": ["native", "runtime.lua", "vendor"],
+  "workspace.checkThirdParty": false
+}

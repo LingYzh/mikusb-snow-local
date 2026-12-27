@@ -1,0 +1,41 @@
+<UserControl x:Class="MikuSB.LocalLauncher.Design.JournalPane"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel>
+        <UniformGrid DockPanel.Dock="Bottom" Rows="1" Columns="2" Margin="0,18,0,0">
+            <Button Style="{StaticResource Quiet}" Height="44" CommandParameter="copy" Margin="0,0,6,0" AutomationProperties.Name="复制启动记录">
+                <StackPanel Orientation="Horizontal">
+                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.Copy}" Margin="0,0,9,0" Height="18" Width="18"/>
+                    <TextBlock Text="复制记录"/>
+                </StackPanel>
+            </Button>
+            <Button Style="{StaticResource Solid}" CommandParameter="openlog" Margin="6,0,0,0" AutomationProperties.Name="打开服务端日志">
+                <StackPanel Orientation="Horizontal">
+                    <Control Style="{StaticResource Glyph}" Tag="{StaticResource i.External}" Margin="0,0,9,0" Foreground="White" Height="17" Width="17"/>
+                    <TextBlock Text="服务端日志"/>
+                </StackPanel>
+            </Button>
+        </UniformGrid>
+        <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Text="本次会话  ·  最新记录在上方" Margin="0,0,0,13"/>
+        <Border Style="{StaticResource Pane}" Padding="16,4">
+            <ScrollViewer x:Name="Scroll" Style="{StaticResource FloatingScroll}" Margin="0,0,-15,0">
+                <ItemsControl Margin="0,0,15,0" ItemsSource="{Binding Entries}" AutomationProperties.Name="本次启动记录">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="0,13" BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderLine}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="16"/><ColumnDefinition Width="72"/><ColumnDefinition/>
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Width="7" Height="7" Fill="{Binding Tint}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,7,0,0"/>
+                                    <TextBlock Text="{Binding At}" Grid.Column="1" FontFamily="{StaticResource DisplayFace}"
+                                               Margin="0,2,0,0" Foreground="{StaticResource Subtle}" VerticalAlignment="Top"/>
+                                    <TextBlock Text="{Binding Message}" Grid.Column="2" TextWrapping="Wrap" LineHeight="22" VerticalAlignment="Top"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+    </DockPanel>
+</UserControl>

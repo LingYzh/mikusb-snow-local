@@ -1,26 +1,16 @@
+using MikuSB.GameServer.Game.Exploration;
 using MikuSB.Data;
-using MikuSB.Data.Excel;
-using MikuSB.Database.Player;
-using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
+using static MikuSB.GameServer.Game.Exploration.ExplorationTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.VirCapture;
 
 [CallGSApi("VirCaptureLevel_EnterLevel")]
 public class VirCaptureLevel_EnterLevel : ICallGSHandler
 {
-    private const uint GroupId = 128;
-    private const uint MapDataStart = 10000;
-    private const uint MaxMapCount = 3;
-    private const uint MaxMapDataLen = 3000;
-    private const uint OffMapId = 1;
-    private const uint OffDayNight = 7;
-    private const uint OffMapLevel = 8;
-    private static readonly Random Random = new();
-
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
         var req = JsonSerializer.Deserialize<VirCaptureEnterLevelParam>(param);
@@ -31,7 +21,7 @@ public class VirCaptureLevel_EnterLevel : ICallGSHandler
         }
 
         var now = DateTime.Now;
-        var act = ResolveCurrent(GameData.VirCaptureTimeData.Values, now);
+        var act = VirCapture_CheckOpenAct.ResolveCurrent(GameData.VirCaptureTimeData.Values, now);
         if (act == null || !act.CaptureRegionId.Contains((uint)req.LevelId))
         {
             await CallGSRouter.SendScript(connection, "VirCaptureLevel_EnterLevel", "{\"sErr\":\"ui.TxtNotOpen\"}");
@@ -44,8 +34,8 @@ public class VirCaptureLevel_EnterLevel : ICallGSHandler
             return;
         }
 
-        var regionStart = ParseConfigTime(region.StartTime);
-        var regionEnd = ParseConfigTime(region.EndTime);
+        var regionStart = VirCapture_CheckOpenAct.ParseConfigTime(region.StartTime);
+        var regionEnd = VirCapture_CheckOpenAct.ParseConfigTime(region.EndTime);
         if (!regionStart.HasValue || !regionEnd.HasValue || now < regionStart.Value || now >= regionEnd.Value)
         {
             await CallGSRouter.SendScript(connection, "VirCaptureLevel_EnterLevel", "{\"sErr\":\"ui.TxtNotOpen\"}");
@@ -53,112 +43,42 @@ public class VirCaptureLevel_EnterLevel : ICallGSHandler
         }
 
         var player = connection.Player!;
+        if (!Unlocked(new Expedition(player), region.Id) ||
+            VirCaptureStateHelper.FindOrAllocateMapSlot(player, region.Id) == 0)
+        {
+            await CallGSRouter.SendScript(connection, "VirCaptureLevel_EnterLevel", "{\"sErr\":\"tip.LevelLocked\"}");
+            return;
+        }
         var sync = new NtfSyncPlayer();
-        EnsureMapState(player, (uint)req.LevelId, sync);
+        VirCaptureStateHelper.EnsureBaseMapState(player, (uint)req.LevelId, sync);
 
-        var rsp = $"{{\"nSeed\":{Random.Next(1, 1_000_000_000)}}}";
+        var session = new Expedition(player, sync);
+        VirCaptureCaptureRewardResolver.PrepareBosses(session, region);
+        var rsp = session.Begin(201, new ExploreRun { Level = (uint)req.LevelId, Team = (uint)req.TeamId }).ToJsonString();
         await CallGSRouter.SendScript(connection, "VirCaptureLevel_EnterLevel", rsp, sync);
     }
 
-    private static void EnsureMapState(PlayerInstance player, uint levelId, NtfSyncPlayer sync)
+    private static bool Unlocked(Expedition e, uint level)
     {
-        var slotStart = FindOrAllocateMapSlot(player, levelId);
-        if (slotStart == 0)
-            return;
-
-        EnsureMapAttr(player, slotStart + OffMapId, levelId, sync);
-        EnsureMapAttr(player, slotStart + OffDayNight, 1, sync);
-        EnsureMapAttr(player, slotStart + OffMapLevel, 1, sync);
-    }
-
-    private static uint FindOrAllocateMapSlot(PlayerInstance player, uint levelId)
-    {
-        uint? emptySlot = null;
-        for (uint i = 0; i < MaxMapCount; i++)
+        var limit = Find("dlc/vircapture/captureregion", level, "Id")?["Condition"];
+        if (limit is JsonObject obj) return e.Get(128, 3) >= obj.U("20");
+        foreach (var condition in limit.Values())
         {
-            var slotStart = MapDataStart + (i * MaxMapDataLen);
-            var mapIdAttr = player.Data.Attrs.FirstOrDefault(x => x.Gid == GroupId && x.Sid == slotStart + OffMapId);
-            if (mapIdAttr?.Val == levelId)
-                return slotStart;
-
-            if (emptySlot == null && (mapIdAttr == null || mapIdAttr.Val == 0))
-                emptySlot = slotStart;
+            if (condition.At(0).U() == 20 && e.Get(128, 3) < condition.At(1).U()) return false;
+            if (condition.At(0).U() != 23) continue;
+            // Condition.VIRCAPTURE_MISSION reads only the map and the first point.
+            var map = condition.At(1).U();
+            var point = condition.At(2).U();
+            var slot = VirCaptureStateHelper.FindOrAllocateMapSlot(e.Player, map);
+            if (slot == 0 || e.Get(128, slot + 1) != map || point is <= VirCaptureStateHelper.MaxPatrolPoint or > VirCaptureStateHelper.MaxOtherPoint)
+                return false;
+            var index = point - VirCaptureStateHelper.MaxPatrolPoint;
+            var value = e.Get(128, slot + VirCaptureStateHelper.OffOtherStart + index / 30);
+            if ((value & (1u << (int)(index % 30))) == 0) return false;
         }
-
-        return emptySlot ?? 0;
+        return true;
     }
 
-    private static void EnsureMapAttr(PlayerInstance player, uint sid, uint minValue, NtfSyncPlayer sync)
-    {
-        var attr = player.Data.Attrs.FirstOrDefault(x => x.Gid == GroupId && x.Sid == sid);
-        if (attr == null)
-        {
-            attr = new PlayerAttr
-            {
-                Gid = GroupId,
-                Sid = sid,
-                Val = minValue
-            };
-            player.Data.Attrs.Add(attr);
-            SyncAttr(player, sync, sid, minValue);
-            return;
-        }
-
-        if (attr.Val < minValue)
-        {
-            attr.Val = minValue;
-            SyncAttr(player, sync, sid, attr.Val);
-        }
-    }
-
-    private static void SyncAttr(PlayerInstance player, NtfSyncPlayer sync, uint sid, uint value)
-    {
-        sync.Custom[player.ToPackedAttrKey(GroupId, sid)] = value;
-        sync.Custom[player.ToShiftedAttrKey(GroupId, sid)] = value;
-    }
-
-    private static VirCaptureTimeExcel? ResolveCurrent(IEnumerable<VirCaptureTimeExcel> configs, DateTime now)
-    {
-        var parsed = configs
-            .Select(x => new
-            {
-                Config = x,
-                Start = ParseConfigTime(x.StartTime),
-                End = ParseConfigTime(x.EndTime)
-            })
-            .Where(x => x.Start.HasValue && x.End.HasValue)
-            .OrderBy(x => x.Start)
-            .ToList();
-
-        var current = parsed.FirstOrDefault(x => x.Start <= now && now < x.End);
-        if (current != null)
-            return current.Config;
-
-        var latestStarted = parsed.LastOrDefault(x => x.Start <= now);
-        if (latestStarted != null && latestStarted.End > latestStarted.Start)
-            return latestStarted.Config;
-
-        return null;
-    }
-
-    private static DateTime? ParseConfigTime(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        var normalized = raw.Trim().Trim('[', ']');
-        if (normalized.Length != 12)
-            return null;
-
-        return DateTime.TryParseExact(
-            normalized,
-            "yyyyMMddHHmm",
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.None,
-            out var value)
-            ? value
-            : null;
-    }
 }
 
 internal sealed class VirCaptureEnterLevelParam

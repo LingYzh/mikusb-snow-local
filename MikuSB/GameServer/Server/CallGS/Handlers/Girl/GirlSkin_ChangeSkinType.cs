@@ -1,98 +1,52 @@
+using System.Text.Json.Nodes;
 using MikuSB.Data;
 using MikuSB.Database;
 using MikuSB.Database.Inventory;
-using MikuSB.Enums.Item;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Girl;
 
 [CallGSApi("GirlSkin_ChangeSkinType")]
-public class GirlSkin_ChangeSkinType : ICallGSHandler
+[CallGSApi("GirlSkin_ChangeSkinType2")]
+internal sealed class GirlSkin_ChangeSkinType : OfflineImmediateAction
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    internal override string ResponseApi(string api) => api == "GirlSkin_ChangeSkinType2" ? "" : api;
+
+    internal override (JsonNode Payload, NtfSyncPlayer? Sync) Apply(PlayerInstance player, string api, JsonNode? args)
     {
-        var req = JsonSerializer.Deserialize<ChangeSkinTypeParam>(param);
-        var skinType = ClampClientSkinType(req?.Type ?? 0);
-        var response = new JsonObject
+        var id = Value(args, "nSkinId");
+        if (args is not JsonObject obj || obj["nType"] is not JsonValue value ||
+            !value.TryGetValue<uint>(out var type) || FindSkinItem(player, id) is not { } skin ||
+            !GirlSkin_Change.Owned(player, skin.UniqueId))
+            return (Error(), null);
+        var bag = player.InventoryManager.InventoryData;
+        var selected = ClampClientSkinType(type);
+        var oldType = skin.SkinType;
+        bag.SkinTypesBySkinId ??= [];
+        var hadEntry = bag.SkinTypesBySkinId.TryGetValue(skin.UniqueId, out var oldEntry);
+        skin.SkinType = selected;
+        bag.SkinTypesBySkinId[skin.UniqueId] = selected;
+        if ((!hadEntry || oldEntry != selected || oldType != selected) && !DatabaseHelper.TrySaveDatabaseType(bag))
         {
-            ["nType"] = skinType,
-            ["nSkinId"] = req?.SkinId
-        };
-        if (req == null)
-        {
-            await CallGSRouter.SendScript(connection, "GirlSkin_ChangeSkinType", response.ToJsonString());
-            return;
+            skin.SkinType = oldType;
+            if (hadEntry) bag.SkinTypesBySkinId[skin.UniqueId] = oldEntry;
+            else bag.SkinTypesBySkinId.Remove(skin.UniqueId);
+            return (Error(), null);
         }
-
-        var player = connection.Player!;
-        var skinData = GetOrCreateSkinItem(player, req.SkinId);
-        if (skinData != null)
-            skinData.SkinType = skinType;
-
-        player.InventoryManager.InventoryData.SkinTypesBySkinId ??= [];
-        player.InventoryManager.InventoryData.SkinTypesBySkinId[req.SkinId] = skinType;
-        DatabaseHelper.SaveDatabaseType(player.InventoryManager.InventoryData);
-
-        if (skinData == null)
-        {
-            await CallGSRouter.SendScript(connection, "GirlSkin_ChangeSkinType", response.ToJsonString());
-            return;
-        }
-
-        var sync = new NtfSyncPlayer
-        {
-            Items = { skinData.ToProto() }
-        };
-
-        await CallGSRouter.SendScript(connection, "GirlSkin_ChangeSkinType", response.ToJsonString(), sync);
+        return (new JsonObject { ["nType"] = selected, ["nSkinId"] = skin.UniqueId },
+            new NtfSyncPlayer { Items = { skin.ToProto() } });
     }
 
-    internal static uint ClampClientSkinType(uint skinType)
+    internal static uint ClampClientSkinType(uint skinType) => Math.Min(skinType, 1);
+
+    internal static GameSkinInfo? FindSkinItem(PlayerInstance player, uint skinId)
     {
-        return Math.Min(skinType, 1);
+        if (player.InventoryManager.InventoryData.Skins.TryGetValue(skinId, out var item)) return item;
+        // Legacy preferences may be keyed by icon. Resolving them must not change the inventory UID.
+        if (!GameData.CardSkinData.TryGetValue(skinId, out var row)) return null;
+        var template = GameResourceTemplateId.FromGdpl(row.Genre, row.Detail, row.Particular, row.Level);
+        return player.InventoryManager.GetSkinItemByTemplateId(template);
     }
-
-    internal static GameSkinInfo? GetOrCreateSkinItem(PlayerInstance player, uint skinId)
-    {
-        var inventoryData = player.InventoryManager.InventoryData;
-        if (inventoryData.Skins.TryGetValue(skinId, out var skinInfo))
-            return skinInfo;
-
-        if (!GameData.CardSkinData.TryGetValue(skinId, out var skinData))
-            return null;
-
-        var templateId = GameResourceTemplateId.FromGdpl(skinData.Genre, skinData.Detail, skinData.Particular, skinData.Level);
-        skinInfo = player.InventoryManager.GetSkinItemByTemplateId(templateId);
-        if (skinInfo != null)
-        {
-            inventoryData.Skins.Remove(skinInfo.UniqueId);
-            skinInfo.UniqueId = skinId;
-        }
-        else
-        {
-            skinInfo = new GameSkinInfo
-            {
-                UniqueId = skinId,
-                TemplateId = templateId,
-                ItemType = ItemTypeEnum.TYPE_CARD_SKIN,
-                ItemCount = 1
-            };
-        }
-
-        inventoryData.Skins[skinId] = skinInfo;
-        return skinInfo;
-    }
-}
-
-internal sealed class ChangeSkinTypeParam
-{
-    [JsonPropertyName("nType")]
-    public uint Type { get; set; }
-
-    [JsonPropertyName("nSkinId")]
-    public uint SkinId { get; set; }
 }

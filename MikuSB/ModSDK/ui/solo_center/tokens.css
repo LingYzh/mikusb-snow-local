@@ -1,0 +1,109 @@
+/* 颜色与尺寸共用一套变量。组件页从浏览器的计算样式读取色值。 */
+:root {
+  --night: #101f30;
+  --rail: #1a3145;
+  --canvas: #edf3f7;
+  --paper: #ffffff;
+  --ink: #132d42;
+  --muted: #52697a;
+  --divider: #cfdae2;
+  --accent: #00778e;
+  --cyan: #52e0f2;
+  --selection: #d2f5fb;
+  --amber: #ffc171;
+  --focus: #007d99;
+  --font: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --numbers: "Bahnschrift", "Arial", sans-serif;
+  --caption: 13px;
+  --body: 15px;
+  --heading: 22px;
+  --display: 28px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --control: 44px;
+  --row: 60px;
+  --cut: 12px;
+  --ease: 140ms ease-out;
+}
+
+@media (max-height: 780px), (max-width: 1024px) {
+  :root { --row: 52px; --display: 24px; --s8: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --ease: 0s; }
+}
+
+/* 自绘原生窗口的离线参考。数值以 1920 × 1080 画布为基准。 */
+:root {
+  --su: min(.0520833333vw, .0925925926vh);
+  --screen-surface: #eef2f7;
+  --screen-rail: #1d2c41;
+  --screen-rail-active: #344a65;
+  --screen-stripe: #7addf3;
+  --screen-label: #cfd9e6;
+  --screen-rule: #dbe2eb;
+  --screen-title: #182943;
+  --screen-ink: #20314a;
+  --screen-muted: #53647b;
+  --screen-field-edge: #74869c;
+  --screen-option: #dfe5ee;
+  --screen-on: #5055d6;
+  --screen-cancel: #2c405a;
+  --screen-accept: var(--screen-on);
+  --screen-focus: #3f58d8;
+  --screen-dark-field: #243a55;
+  --screen-dark-hint: #d2dfee;
+  --screen-dark-focus: #42dbfc;
+  --film-stage: #0c1524;
+  --film-bar: #19283d;
+  --film-control: #314760;
+  --film-stamp: #324866;
+  --film-stamp-ink: #edf5ff;
+  --film-cinema: #030609;
+  --film-message: #19283de8;
+  --film-stamp-width: 72em;
+  --film-stamp-height: 40em;
+  --film-slot: 68em;
+  --film-icon: 56em;
+  --film-icon-bg: #ffffff80;
+  --film-icon-pad: 10em;
+  --film-gutter: 14em;
+  --entry-blue: #316ccf;
+  --entry-glint: #80e8ff;
+  --entry-hover: #377de4;
+  --entry-pressed: #264eac;
+  --reader-tab: #dfe5ee;
+  --reader-active: #5055d6;
+  --reader-card: #eef2f7;
+  --reader-hover: #dce6fa;
+  --reader-accent: #3849b9;
+  --reader-zoom: #1d2c41;
+  --reader-image-width: 416em;
+  --reader-image-height: 234em;
+  --reader-card-width: 374em;
+  --reader-card-height: 264em;
+  --reader-card-image: 132em;
+  --reader-card-main: 216em;
+  --reader-card-source: 48em;
+  --reader-source-bg: #e6ecf5;
+  --reader-source-hover: #d4e2fa;
+  --reader-art-well: #dfe5ee;
+  --reader-weapon-width: 350em;
+  --reader-weapon-height: 116em;
+  --reader-portrait-height: 120em;
+  --reader-emblem-size: 116em;
+  --banner-row: #eef2f7;
+  --banner-choice: #5055d6;
+  --banner-trigger: #dfe5ee;
+  --banner-row-height: 72em;
+  --banner-row-space: 8em;
+  --banner-columns: 300em 196em 320em 242em;
+  --banner-col-space: 20em;
+  --screen-width: calc(1600 * var(--su));
+  --screen-height: calc(896 * var(--su));
+}

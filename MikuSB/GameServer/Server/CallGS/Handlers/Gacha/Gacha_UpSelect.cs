@@ -17,9 +17,11 @@ public class Gacha_UpSelect : ICallGSHandler
 
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var req = JsonSerializer.Deserialize<GachaUpSelectParam>(param);
+        GachaUpSelectParam? req;
+        try { req = JsonSerializer.Deserialize<GachaUpSelectParam>(param); }
+        catch (JsonException) { req = null; }
         var player = connection.Player!;
-        if (req == null || req.NId == 0 || req.Gdpl == null || req.Gdpl.Count < 4)
+        if (req == null || req.NId <= 0 || req.Gdpl is not { Count: 4 })
         {
             await CallGSRouter.SendScript(connection, "Gacha_UpSelect", "{\"sErr\":\"error.BadParam\"}");
             return;
@@ -49,12 +51,23 @@ public class Gacha_UpSelect : ICallGSHandler
         }
 
         var existing = player.Data.StrAttrs.FirstOrDefault(x => x.Gid == GachaStrGid && x.Sid == (uint)req.NId)?.Val;
-        var state = string.IsNullOrWhiteSpace(existing) ? new JArray() : JArray.Parse(existing);
+        JArray state;
+        try { state = string.IsNullOrWhiteSpace(existing) ? new JArray() : JArray.Parse(existing); }
+        catch (Newtonsoft.Json.JsonException)
+        {
+            await CallGSRouter.SendScript(connection, "Gacha_UpSelect", "{\"sErr\":\"error.BadParam\"}");
+            return;
+        }
 
         EnsureArraySize(state, 3);
-        state[UpSelectIndex] = new JArray(req.Gdpl);
-        state[UpSelectGetFlagIndex] = 0;
-        if (state[UpPickPoolIndex] == null)
+        var choice = new JArray(req.Gdpl);
+        // Replaying the same selection must not discard a guaranteed next drop.
+        if (!JToken.DeepEquals(state[UpSelectIndex], choice))
+        {
+            state[UpSelectIndex] = choice;
+            state[UpSelectGetFlagIndex] = 0;
+        }
+        if (state[UpPickPoolIndex].Type == JTokenType.Null)
             state[UpPickPoolIndex] = 0;
 
         player.SetStrAttr(GachaStrGid, (uint)req.NId, state.ToString(Newtonsoft.Json.Formatting.None));

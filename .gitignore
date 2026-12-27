@@ -21,6 +21,11 @@
 /data/
 /.agents/
 
+# Local build inputs and generated client overlays.
+/MikuSB/PAK_KEYS.md
+/MikuSB/ClientPatch/OfflineActivities/
+/MikuSB/ClientPatch/*.pak
+
 # Root-level generated launchers and legacy local helpers.
 /*.exe
 /*.dll

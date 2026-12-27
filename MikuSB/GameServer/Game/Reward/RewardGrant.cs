@@ -1,9 +1,13 @@
+using System.Collections.Concurrent;
 using MikuSB.Data;
 using MikuSB.Data.Excel;
 using MikuSB.Database;
 using MikuSB.Database.Inventory;
 using MikuSB.Database.Player;
 using MikuSB.Enums.Item;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Inventory;
+using MikuSB.GameServer.Game.OnlineLocal;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
 using System.Text.Json.Nodes;
@@ -14,13 +18,44 @@ public static class RewardGrant
 {
     public const uint CashGroupId = 1;
 
+    private static readonly ConcurrentDictionary<string, Dictionary<ulong, uint>> CashByResource = new();
+
+    // The DLC token GDPLs exist only in cash/cash. A detail number is not a currency ID.
+    internal static uint CashId(ulong templateId) =>
+        CashByResource.GetOrAdd(OfflineActivityState.ResourceRoot, static _ =>
+        {
+            var ids = new Dictionary<ulong, uint>();
+            foreach (var row in LocalTables.Rows("cash/cash"))
+            {
+                var id = LocalTables.Value(row, "ID");
+                var parts = row["GDPL"]?.ToString().Split(',');
+                if (id is 0 or > ushort.MaxValue || parts is not { Length: 4 } ||
+                    parts[0] != "4" || !ushort.TryParse(parts[1], out var d) ||
+                    !ushort.TryParse(parts[2], out var p) || !ushort.TryParse(parts[3], out var l)) continue;
+                var key = GameResourceTemplateId.FromGdpl(4, d, p, l);
+                if (!ids.TryAdd(key, id)) ids[key] = 0;
+            }
+            return ids;
+        }).GetValueOrDefault(templateId);
+
     public static async Task GrantManyAsync(PlayerInstance player, NtfSyncPlayer sync, IEnumerable<IReadOnlyList<uint>> rewards)
     {
+        var equipmentChanged = false;
         foreach (var reward in rewards)
-            await GrantAsync(player, sync, reward);
+        {
+            var before = sync.Items.Count;
+            await GrantAsync(player, sync, reward, 0);
+            equipmentChanged |= sync.Items.Count != before && reward[0] is 1 or 2 or 3;
+        }
+        if (equipmentChanged)
+            OfflineActivityQuests.RecordSevenDayInventory(player, sync);
     }
 
-    public static async Task GrantAsync(PlayerInstance player, NtfSyncPlayer sync, IReadOnlyList<uint> reward)
+    public static Task GrantAsync(PlayerInstance player, NtfSyncPlayer sync, IReadOnlyList<uint> reward) =>
+        GrantAsync(player, sync, reward, 0);
+
+    private static async Task GrantAsync(PlayerInstance player, NtfSyncPlayer sync, IReadOnlyList<uint> reward,
+        int boxDepth)
     {
         if (reward.Count < 4)
             return;
@@ -50,12 +85,15 @@ public static class RewardGrant
                 }
                 break;
             case ItemTypeEnum.TYPE_SUPPORT:
+                var before = sync.Items.Count;
                 for (var i = 0u; i < count; i++)
                 {
                     var support = await player.InventoryManager.AddSupportCardItem(detail, particular, level, sendPacket: false);
                     if (support != null)
                         sync.Items.Add(support.ToProto());
                 }
+                if (sync.Items.Count > before)
+                    OfflineActivityQuests.RecordEvent(player, sync, 3, 3, (uint)(sync.Items.Count - before));
                 break;
             case ItemTypeEnum.TYPE_SUPPLIES:
             {
@@ -69,11 +107,34 @@ public static class RewardGrant
             }
             case ItemTypeEnum.TYPE_USEABLE:
             {
-                if (!TryGrantCashBox(player, sync, detail, particular, level, count))
+                var templateId = GameResourceTemplateId.FromGdpl(reward);
+                if (!GameData.OtherItemData.TryGetValue(templateId, out var template))
                 {
-                    var item = AddOtherItem(player.InventoryManager.InventoryData, reward[0], detail, particular, level, count);
-                    if (item != null)
-                        sync.Items.Add(item.ToProto());
+                    if (CashId(templateId) is > 0 and var currency)
+                        GrantCash(player, sync, currency, count);
+                    break;
+                }
+                if (OnlineItems.TryGrant(player, sync, template, count)) break;
+                if (template is { UseMode: 1, LuaType: "fishexp_box", Param1: > 0 })
+                {
+                    // Mission experience counts towards the fishing level, not today's catch quota.
+                    var experience = GetOrCreateAttr(player, 32, 1);
+                    experience.Val += (uint)Math.Min(uint.MaxValue - experience.Val, (ulong)template.Param1 * count);
+                    SyncAttr(player, sync, experience);
+                    break;
+                }
+                if (template.LuaType == "riki_souvenir_box")
+                    LocalCollection.Souvenir(player, sync, template.Param1);
+                if (template is { UseMode: 1, LuaType: "itembox" } && boxDepth < 4 &&
+                    ItemBoxRewards.Resolve(template.Param1, count) is { } contents)
+                {
+                    foreach (var child in contents)
+                        await GrantAsync(player, sync, child, boxDepth + 1);
+                }
+                else if (template.UseMode == 2 || !TryGrantCashBox(player, sync, template, count))
+                {
+                    var item = AddOtherItem(player.InventoryManager.InventoryData, templateId, template, count);
+                    sync.Items.Add(item.ToProto());
                 }
                 break;
             }
@@ -101,6 +162,22 @@ public static class RewardGrant
                         sync.Items.Add(item.ToProto());
                 }
                 break;
+            case ItemTypeEnum.TYPE_HOUSE_PHOTO:
+            case ItemTypeEnum.TYPE_HOUSE_COMMON_PHOTO:
+            {
+                var template = GameResourceTemplateId.FromGdpl(reward);
+                var inventory = player.InventoryManager.InventoryData;
+                if (!GameData.HousePhotoTemplates.Contains(template) ||
+                    inventory.Items.Values.Any(entry => entry.TemplateId == template))
+                    break;
+                var photo = new BaseGameItemInfo
+                {
+                    UniqueId = inventory.NextUniqueUid++, TemplateId = template, ItemType = itemType, ItemCount = 1
+                };
+                inventory.Items[photo.UniqueId] = photo;
+                sync.Items.Add(photo.ToProto());
+                break;
+            }
             case ItemTypeEnum.TYPE_PROFILE:
             case ItemTypeEnum.TYPE_FRAME:
             case ItemTypeEnum.TYPE_BADGE:
@@ -165,24 +242,29 @@ public static class RewardGrant
             return true;
 
         var count = cost.Count >= 5 ? Math.Max(1u, cost[4]) : 1u;
-        var genre = cost[0];
-        if (genre == (uint)ItemTypeEnum.TYPE_USEABLE && TryConsumeCash(player, sync, cost[1], count))
-            return true;
-
-        var templateId = GameResourceTemplateId.FromGdpl(cost[0], cost[1], cost[2], cost[3]);
+        var templateId = GameResourceTemplateId.FromGdpl(cost);
+        if (cost[0] == (uint)ItemTypeEnum.TYPE_USEABLE && CashId(templateId) is > 0 and var currency)
+            return TryConsumeCash(player, sync, currency, count);
         return TryConsumeItem(player, sync, templateId, count);
     }
 
     public static bool TryConsumeItem(PlayerInstance player, NtfSyncPlayer sync, ulong templateId, uint count)
     {
         var item = player.InventoryManager.InventoryData.Items.Values.FirstOrDefault(x => x.TemplateId == templateId);
-        if (item == null || item.ItemCount < count)
+        return item != null && TryConsumeItem(player, sync, item, count);
+    }
+
+    internal static bool TryConsumeItem(PlayerInstance player, NtfSyncPlayer sync, BaseGameItemInfo item, uint count,
+        bool recordSpend = true)
+    {
+        if (count == 0 || item.ItemCount < count || player.InventoryManager.GetNormalItem(item.UniqueId) != item)
             return false;
 
         item.ItemCount -= count;
         if (item.ItemCount == 0)
             player.InventoryManager.InventoryData.Items.Remove(item.UniqueId);
         sync.Items.Add(item.ToProto());
+        if (recordSpend) OfflineSeasonProgress.RecordItemSpent(player, sync, item.TemplateId, count);
         return true;
     }
 
@@ -198,6 +280,10 @@ public static class RewardGrant
 
         attr.Val -= amount;
         SyncAttr(player, sync, attr);
+        if (moneyId == 3)
+            OfflineActivityQuests.RecordEvent(player, sync, 4, moneyId, amount);
+        if (moneyId == 62)
+            OnlineItems.RecordSpend(player, sync, amount);
         if (moneyId == 1)
         {
             foreach (var (key, value) in player.BuildMoneySync())
@@ -255,6 +341,13 @@ public static class RewardGrant
         if (moneyType == 0 || amount == 0)
             return;
 
+        if (moneyType == 4)
+        {
+            player.Data.Vigor += Math.Min(amount, uint.MaxValue - player.Data.Vigor);
+            sync.Core[(uint)PlayerCoreAttribute.Vigor] = player.Data.Vigor;
+            return;
+        }
+
         var sid = moneyType * 2 + 1;
         var attr = GetOrCreateAttr(player, CashGroupId, sid);
         attr.Val = uint.MaxValue - attr.Val < amount ? uint.MaxValue : attr.Val + amount;
@@ -266,11 +359,13 @@ public static class RewardGrant
         }
     }
 
-    private static bool TryGrantCashBox(PlayerInstance player, NtfSyncPlayer sync, uint detail, uint particular, uint level, uint count)
+    private static bool TryGrantCashBox(PlayerInstance player, NtfSyncPlayer sync, OtherItemExcel otherItem, uint count)
     {
-        var templateId = GameResourceTemplateId.FromGdpl((uint)ItemTypeEnum.TYPE_USEABLE, detail, particular, level);
-        if (!GameData.OtherItemData.TryGetValue(templateId, out var otherItem))
-            return false;
+        if (otherItem.LuaType == "playerexp_box" && otherItem.Param1 > 0)
+        {
+            OfflinePlayerGrowth.GrantExperience(player, sync, (long)otherItem.Param1 * count);
+            return true;
+        }
 
         uint moneyType = otherItem.LuaType switch
         {
@@ -278,29 +373,29 @@ public static class RewardGrant
             "gold_box" => 2,
             "silver_box" => 3,
             "vigor_box" => 4,
+            "cashbox" => otherItem.Param1,
+            "sevenDay_Box1" => OfflineSevenDay.PointCurrency,
             _ => 0
         };
 
         if (moneyType == 0 || otherItem.Param1 == 0)
             return false;
 
-        var amount = checked(otherItem.Param1 * count);
+        var unit = otherItem.LuaType == "cashbox" ? Math.Max(1u, otherItem.Param2) : otherItem.Param1;
+        var amount = (uint)Math.Min(uint.MaxValue, (ulong)unit * count);
         GrantCash(player, sync, moneyType, amount);
 
         return true;
     }
 
-    private static BaseGameItemInfo? AddOtherItem(InventoryData inventory, uint genre, uint detail, uint particular, uint level, uint count)
+    private static BaseGameItemInfo AddOtherItem(InventoryData inventory, ulong templateId, OtherItemExcel otherItem, uint count)
     {
-        var templateId = GameResourceTemplateId.FromGdpl(genre, detail, particular, level);
-        if (!GameData.OtherItemData.TryGetValue(templateId, out var otherItem))
-            return null;
-
         var maxCount = otherItem.GMnum > 0 ? otherItem.GMnum : 99999u;
-        var existing = inventory.Items.Values.FirstOrDefault(x => x.TemplateId == templateId);
+        var expiry = InventoryExpiry.ExpiresAt(otherItem.Expiration, DateTimeOffset.UtcNow);
+        var existing = inventory.Items.Values.FirstOrDefault(x => x.TemplateId == templateId && x.Expiration == expiry);
         if (existing != null)
         {
-            existing.ItemCount = Math.Min(existing.ItemCount + count, maxCount);
+            existing.ItemCount = (uint)Math.Min((ulong)existing.ItemCount + count, maxCount);
             return existing;
         }
 
@@ -309,6 +404,7 @@ public static class RewardGrant
             TemplateId = templateId,
             UniqueId = inventory.NextUniqueUid++,
             ItemType = ItemTypeEnum.TYPE_USEABLE,
+            Expiration = expiry,
             ItemCount = Math.Min(count, maxCount)
         };
         inventory.Items[item.UniqueId] = item;

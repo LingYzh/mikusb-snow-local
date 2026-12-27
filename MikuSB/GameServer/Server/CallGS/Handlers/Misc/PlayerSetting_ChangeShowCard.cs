@@ -1,37 +1,16 @@
-using MikuSB.Database;
 using MikuSB.Enums.Player;
-using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Misc;
 
 [CallGSApi("PlayerSetting_ChangeShowCard")]
 public class PlayerSetting_ChangeShowCard : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<ChangeShowCardParam>(param);
-        if (req == null)
-            return;
-
-        var card = player.CharacterManager.GetCharacterByGUID(req.Id);
-        if (card == null)
-        {
-            await CallGSRouter.SendScript(connection, "PlayerSetting_ChangeShowCard", "{}");
-            return;
-        }
-        player.SetShowItem((int)ProfileShowItemTypeEnum.SHOWITEM_GIRL, card.Guid);
-        DatabaseHelper.SaveDatabaseType(player.Data);
-        var sync = new NtfSyncPlayer();
-        sync.ShowItems.AddRange(player.Data.ShowItems);
-        await CallGSRouter.SendScript(connection, "PlayerSetting_ChangeShowCard", "{}", sync);
+        const string api = nameof(PlayerSetting_ChangeShowCard);
+        var id = ScriptRequest.UInt(ScriptRequest.Parse(param)?["nID"]);
+        return PresentationChange.Card(connection.Player!, id) == null
+            ? PresentationChange.Reject(connection, api)
+            : PresentationChange.Show(connection, api, (ProfileShowItemTypeEnum.SHOWITEM_GIRL, id));
     }
-}
-
-internal sealed class ChangeShowCardParam
-{
-    [JsonPropertyName("nID")]
-    public uint Id { get; set; }
 }

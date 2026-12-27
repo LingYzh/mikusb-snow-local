@@ -1,7 +1,5 @@
-using MikuSB.Proto;
-using System.Text.Json;
+using MikuSB.Data;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Chapter;
 
@@ -10,14 +8,14 @@ public class Daily_LevelMoppingUp : ICallGSHandler
 {
     public async Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var request = JsonSerializer.Deserialize<DailyLevelMoppingUpParam>(param);
-        if (request?.LevelId is null or 0)
+        if (StageSweep.Parse(param, daily: true) is not { } request ||
+            !GameData.DailyLevelData.ContainsKey(request.LevelId))
         {
             await CallGSRouter.SendScript(connection, "Daily_LevelMoppingUp", "{\"sErr\":\"error.BadParam\"}");
             return;
         }
 
-        var parameters = new JsonObject { ["nLevelID"] = request.LevelId };
+        var parameters = new JsonObject { ["nLevelID"] = request.LevelId, ["nTeamID"] = request.TeamId };
         var (awards, sync) = await StageSettlement.GrantMoppingUpAsync(
             connection.Player!,
             parameters,
@@ -26,22 +24,10 @@ public class Daily_LevelMoppingUp : ICallGSHandler
         var response = new JsonObject
         {
             ["nLevelID"] = request.LevelId,
-            ["nMultiple"] = (int)Math.Clamp(request.Multiple, 1u, 20u),
-            ["nTeamID"] = request.TeamId ?? 1,
+            ["nMultiple"] = request.Multiple,
+            ["nTeamID"] = request.TeamId,
             ["tbAward"] = awards
         };
         await CallGSRouter.SendScript(connection, "Daily_LevelMoppingUp", response.ToJsonString(), sync);
     }
-}
-
-internal sealed class DailyLevelMoppingUpParam
-{
-    [JsonPropertyName("nLevelID")]
-    public uint? LevelId { get; set; }
-
-    [JsonPropertyName("nMultiple")]
-    public uint Multiple { get; set; } = 1;
-
-    [JsonPropertyName("nTeamID")]
-    public uint? TeamId { get; set; }
 }

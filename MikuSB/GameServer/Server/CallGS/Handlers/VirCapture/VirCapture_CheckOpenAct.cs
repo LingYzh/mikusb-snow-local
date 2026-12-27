@@ -1,5 +1,6 @@
 using MikuSB.Data;
 using MikuSB.Data.Excel;
+using MikuSB.Database;
 using MikuSB.Database.Player;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.Proto;
@@ -49,7 +50,7 @@ public class VirCapture_CheckOpenAct : ICallGSHandler
             {
                 ["nId"] = season.Id,
                 ["nStartTime"] = ToUnixSeconds(ParseConfigTime(season.StartTime)),
-                ["nEndTime"] = ToUnixSeconds(ParseConfigTime(season.EndTime))
+                ["nEndTime"] = DisplayEnd(season.EndTime, now)
             };
         }
         else
@@ -59,11 +60,22 @@ public class VirCapture_CheckOpenAct : ICallGSHandler
 
         var trial = ResolveCurrent(GameData.VirCaptureTrialTimeData.Values, now);
         SetAttr(player, TrialActIdSid, trial?.Id ?? 0, sync);
+        if (trial != null)
+            response["tbTrial"] = new JsonObject
+            {
+                ["nId"] = trial.Id,
+                ["nStartTime"] = ToUnixSeconds(ParseConfigTime(trial.StartTime)),
+                ["nEndTime"] = DisplayEnd(trial.EndTime, now)
+            };
 
+        DatabaseHelper.MarkDirty(player.Uid);
         await CallGSRouter.SendScript(connection, "VirCapture_CheckOpenAct", response.ToJsonString(), sync);
     }
 
-    private static T? ResolveCurrent<T>(IEnumerable<T> configs, DateTime now) where T : class
+    private static long DisplayEnd(string raw, DateTime now) =>
+        ParseConfigTime(raw) is { } end && end > now ? ToUnixSeconds(end) : 2_082_657_600L;
+
+    internal static T? ResolveCurrent<T>(IEnumerable<T> configs, DateTime now) where T : class
     {
         var parsed = configs
             .Select(x => new
@@ -92,12 +104,13 @@ public class VirCapture_CheckOpenAct : ICallGSHandler
         return value switch
         {
             VirCaptureTimeExcel time => start ? time.StartTime : time.EndTime,
+            VirCaptureTrialTimeExcel trial => start ? trial.StartTime : trial.EndTime,
             VirCaptureSeasonExcel season => start ? season.StartTime : season.EndTime,
             _ => null
         };
     }
 
-    private static DateTime? ParseConfigTime(string? raw)
+    internal static DateTime? ParseConfigTime(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return null;
@@ -124,21 +137,15 @@ public class VirCapture_CheckOpenAct : ICallGSHandler
     private static void EnsureMinAttr(PlayerInstance player, uint sid, uint minValue, NtfSyncPlayer sync)
     {
         var attr = GetOrCreateAttr(player, sid);
-        if (attr.Val < minValue)
-        {
-            attr.Val = minValue;
-            SyncAttr(player, sync, sid, attr.Val);
-        }
+        attr.Val = Math.Max(attr.Val, minValue);
+        SyncAttr(player, sync, sid, attr.Val);
     }
 
     private static void SetAttr(PlayerInstance player, uint sid, uint value, NtfSyncPlayer sync)
     {
         var attr = GetOrCreateAttr(player, sid);
-        if (attr.Val != value)
-        {
-            attr.Val = value;
-            SyncAttr(player, sync, sid, value);
-        }
+        attr.Val = value;
+        SyncAttr(player, sync, sid, value);
     }
 
     private static PlayerAttr GetOrCreateAttr(PlayerInstance player, uint sid)

@@ -1,46 +1,29 @@
-using MikuSB.Database;
+using System.Text.Json.Nodes;
+using MikuSB.Enums.Item;
 using MikuSB.Enums.Player;
-using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Misc;
 
 [CallGSApi("PlayerSetting_SetShowBadge")]
 public class PlayerSetting_SetShowBadge : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<SetShowBadgeParam>(param);
-        if (req == null)
+        const string api = nameof(PlayerSetting_SetShowBadge);
+        if (ScriptRequest.Parse(param)?["tbBadge"] is not JsonArray { Count: 3 } badges)
+            return PresentationChange.Reject(connection, api);
+
+        var ids = new uint[3];
+        for (int i = 0; i < ids.Length; i++)
         {
-            await CallGSRouter.SendScript(connection, "PlayerSetting_SetShowBadge", "{\"err\":\"error.BadParam\"}");
-            return;
+            if (badges[i] is not JsonValue value || !value.TryGetValue(out ids[i]))
+                return PresentationChange.Reject(connection, api);
+            if (ids[i] != 0 && (Array.IndexOf(ids, ids[i]) != i ||
+                !PresentationChange.Owns(connection.Player!.InventoryManager.GetNormalItem(ids[i]), ItemTypeEnum.TYPE_BADGE)))
+                return PresentationChange.Reject(connection, api);
         }
-
-        var slots = new[]
-        {
-            ProfileShowItemTypeEnum.SHOWITEM_BADGE1,
-            ProfileShowItemTypeEnum.SHOWITEM_BADGE2,
-            ProfileShowItemTypeEnum.SHOWITEM_BADGE3
-        };
-        for (int i = 0; i < slots.Length; i++)
-        {
-            var uniqueId = i < req.Badges.Count ? req.Badges[i] : 0;
-            player.SetShowItem((int)slots[i], uniqueId);
-        }
-
-        DatabaseHelper.SaveDatabaseType(player.Data);
-
-        var sync = new NtfSyncPlayer();
-        sync.ShowItems.AddRange(player.Data.ShowItems);
-        await CallGSRouter.SendScript(connection, "PlayerSetting_SetShowBadge", "null", sync);
+        return PresentationChange.Show(connection, api,
+            (ProfileShowItemTypeEnum.SHOWITEM_BADGE1, ids[0]), (ProfileShowItemTypeEnum.SHOWITEM_BADGE2, ids[1]),
+            (ProfileShowItemTypeEnum.SHOWITEM_BADGE3, ids[2]));
     }
-}
-
-internal sealed class SetShowBadgeParam
-{
-    [JsonPropertyName("tbBadge")]
-    public List<uint> Badges { get; set; } = [];
 }

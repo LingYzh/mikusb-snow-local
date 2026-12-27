@@ -1,6 +1,18 @@
-﻿namespace MikuSB.Internationalization.Message;
+namespace MikuSB.Internationalization.Message;
 
 #region Root
+
+public class SoloTextCHT
+{
+    public string Desc => "依線上玩家的進度查看單機玩法並操作";
+    public string Usage => "在啟動器選擇「單機玩法」，或使用 /solo <項目> @UID 查看目前條件";
+}
+
+public class RewardTextCHT
+{
+    public string Desc => "查詢並領取線上玩家可用的補給與基地獎勵";
+    public string Usage => "用法：/reward status @UID、/reward meal <1-2> @UID、/reward house <1-6> @UID";
+}
 
 public class LanguageCHT
 {
@@ -132,6 +144,8 @@ public class CommandTextCHT
     public GirlTextCHT Girl { get; } = new();
     public GiveAllTextCHT GiveAll { get; } = new();
     public DebugTextCHT Debug { get; } = new();
+    public SoloTextCHT Solo { get; } = new();
+    public RewardTextCHT Reward { get; } = new();
     public GameCommandTextCHT Game { get; } = new();
 }
 
@@ -280,7 +294,7 @@ public class GiveAllTextCHT
 public class DebugTextCHT
 {
     public string Desc => "切換調試封包輸出";
-    public string Usage => "用法: /debug [on|off|simple|detail|file]";
+    public string Usage => "用法: /debug [on|off|simple|detail|file|stats]";
     public string Enabled => "已啟用調試封包輸出。";
     public string Disabled => "已停用調試封包輸出。";
     public string SimpleEnabled => "已啟用簡易調試封包輸出。";

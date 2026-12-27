@@ -1,51 +1,25 @@
-using MikuSB.Database;
+using MikuSB.Enums.Item;
 using MikuSB.Enums.Player;
-using MikuSB.GameServer.Game.Player;
-using MikuSB.Proto;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Misc;
 
 [CallGSApi("PlayerSetting_SetProfileFace")]
 public class PlayerSetting_SetProfileFace : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
+    public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var player = connection.Player!;
-        var req = JsonSerializer.Deserialize<SetProfileFaceParam>(param);
-        if (req == null)
-            return;
+        const string api = nameof(PlayerSetting_SetProfileFace);
+        var request = ScriptRequest.Parse(param);
+        var bag = connection.Player!.InventoryManager;
+        var head = ScriptRequest.UInt(request?["nHeadItemID"]);
+        var frame = ScriptRequest.UInt(request?["nFrameItemID"]);
+        // Portrait always sends a head. Selecting the empty frame omits nFrameItemID.
+        if (head == 0 || !PresentationChange.Owns(bag.GetNormalItem(head), ItemTypeEnum.TYPE_PROFILE) ||
+            request!.ContainsKey("nFrameItemID") &&
+            (frame == 0 || !PresentationChange.Owns(bag.GetNormalItem(frame), ItemTypeEnum.TYPE_FRAME)))
+            return PresentationChange.Reject(connection, api);
 
-        if (req.HeadItemId > 0)
-        {
-            var item = player.InventoryManager.GetNormalItem(req.HeadItemId);
-            if (item == null || !ProfilePresentationPolicy.IsValidFace(item))
-            {
-                await CallGSRouter.SendScript(connection, "PlayerSetting_SetProfileFace", "{\"err\":\"error.BadParam\"}");
-                return;
-            }
-            player.SetShowItem((int)ProfileShowItemTypeEnum.SHOWITEM_FACE, item.UniqueId);
-        }
-        if (req.FrameItemId > 0)
-        {
-            var item = player.InventoryManager.GetNormalItem(req.FrameItemId);
-            if (item == null || !ProfilePresentationPolicy.IsValidFrame(item))
-            {
-                await CallGSRouter.SendScript(connection, "PlayerSetting_SetProfileFace", "{\"err\":\"error.BadParam\"}");
-                return;
-            }
-            player.SetShowItem((int)ProfileShowItemTypeEnum.SHOWITEM_FRAME, item.UniqueId);
-        }
-        DatabaseHelper.SaveDatabaseType(player.Data);
-        var sync = new NtfSyncPlayer();
-        sync.ShowItems.AddRange(player.Data.ShowItems);
-        await CallGSRouter.SendScript(connection, "PlayerSetting_SetProfileFace", "null", sync);
+        return PresentationChange.Show(connection, api,
+            (ProfileShowItemTypeEnum.SHOWITEM_FACE, head), (ProfileShowItemTypeEnum.SHOWITEM_FRAME, frame));
     }
-}
-
-internal sealed class SetProfileFaceParam
-{
-    [JsonPropertyName("nHeadItemID")] public uint HeadItemId { get; set; }
-    [JsonPropertyName("nFrameItemID")] public uint FrameItemId { get; set; }
 }

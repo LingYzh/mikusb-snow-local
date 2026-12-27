@@ -1,95 +1,50 @@
-using MikuSB.Database;
-using MikuSB.Database.Player;
-using MikuSB.GameServer.Game.Player;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using MikuSB.Proto;
+using static MikuSB.GameServer.Game.Activity.LocalTables;
+using static MikuSB.GameServer.Server.CallGS.Handlers.Preview.PresentationScene;
 
 namespace MikuSB.GameServer.Server.CallGS.Handlers.Preview;
 
-// Persists the random main-background selection made by RandomShowGirl.lua.
-// The client updates its current session locally, then reloads these numeric
-// attributes after the next login.
 [CallGSApi("RandomShowGirl_SetMainBg")]
 public class RandomShowGirl_SetMainBg : ICallGSHandler
 {
-    private const uint GroupId = 139;
-    private const uint MainSkinStartSid = 401;
-    private const uint MainSkinEndSid = 500;
-    private const uint BackgroundModeSid = 901;
-    private const uint CgStartSid = 1000;
-    private const uint CgEndSid = 2000;
-
     public Task Handle(Connection connection, string param, ushort seqNo)
     {
-        var request = ParseRequest(param);
-        var is3D = ReadBool(request?["b3D"]);
-        var startSid = is3D ? MainSkinStartSid : CgStartSid;
-        var endSid = is3D ? MainSkinEndSid : CgEndSid;
-        var selectedIds = ReadIds(request?["tbId"], endSid - startSid + 1);
+        var request = ScriptRequest.Parse(param);
         var player = connection.Player!;
+        if (request?["b3D"] is not JsonValue mode || !mode.TryGetValue<bool>(out var is3D) ||
+            request["tbId"] is not (JsonArray or JsonObject { Count: 0 })) return Reject();
 
-        player.Data.Attrs.RemoveAll(x => x.Gid == GroupId &&
-            x.Sid >= startSid && x.Sid <= endSid);
-        for (var index = 0; index < selectedIds.Count; index++)
+        // Empty Lua tables can arrive as {}. 2D selections are Riki.Extension8 numbers, not CG IDs.
+        var ids = Numbers(request["tbId"]);
+        if (ids.Length > (is3D ? 100 : 1001) || ids.Contains(0u)) return Reject();
+        var selected = ids.Distinct().ToArray();
+        if (is3D)
         {
-            player.Data.Attrs.Add(new PlayerAttr
-            {
-                Gid = GroupId,
-                Sid = startSid + (uint)index,
-                Val = selectedIds[index]
-            });
+            if (selected.Any(id => !Available(player, id))) return Reject();
         }
-
-        var mode = player.Data.Attrs.FirstOrDefault(x =>
-            x.Gid == GroupId && x.Sid == BackgroundModeSid);
-        if (mode == null)
+        else
         {
-            mode = new PlayerAttr { Gid = GroupId, Sid = BackgroundModeSid };
-            player.Data.Attrs.Add(mode);
+            var cg = Rows("riki/Riki").Where(row => Value(row, "Type") == 10)
+                .Select(row => Value(row, "Extension8")).ToHashSet();
+            if (selected.Any(id => !cg.Contains(id))) return Reject();
         }
-        mode.Val = is3D ? 0u : 1u;
+        var start = is3D ? 401u : 1000u;
+        var updates = selected.Select((id, i) => (RandomGroup, start + (uint)i, id))
+            .Append((RandomGroup, Mode, is3D ? 0u : 1u)).ToArray();
+        var sync = new NtfSyncPlayer();
+        return Save(player, sync, true, updates)
+            ? connection.SendPacket(CmdIds.NtfSyncAttr, sync) : Reject();
 
-        DatabaseHelper.SaveDatabaseType(player.Data);
-        return Task.CompletedTask;
-    }
-
-    private static JsonObject? ParseRequest(string param)
-    {
-        try
+        Task Reject()
         {
-            return JsonNode.Parse(param) as JsonObject;
+            // Only the updated Lua registers this error callback. Original senders do not wait.
+            var revision = Value(request, "nLocalRequest");
+            if (revision == 0) return Task.CompletedTask;
+            var oldMode = player.Data.Attrs.FirstOrDefault(a => a.Gid == RandomGroup && a.Sid == Mode)?.Val ?? 0;
+            return CallGSRouter.SendScript(connection, nameof(RandomShowGirl_SetMainBg),
+                JsonSerializer.Serialize(new { nLocalRequest = revision, nMode = oldMode, sErr = "error.BadParam" }));
         }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static bool ReadBool(JsonNode? node)
-    {
-        if (node is not JsonValue value)
-            return false;
-        if (value.TryGetValue<bool>(out var result))
-            return result;
-        return value.TryGetValue<string>(out var text) &&
-            bool.TryParse(text, out result) && result;
-    }
-
-    private static List<uint> ReadIds(JsonNode? node, uint maximum)
-    {
-        if (node is not JsonArray values)
-            return [];
-
-        var ids = new List<uint>();
-        foreach (var entry in values)
-        {
-            if (entry is not JsonValue value)
-                continue;
-            if (!value.TryGetValue<uint>(out var id) || id == 0 || ids.Contains(id))
-                continue;
-            ids.Add(id);
-            if (ids.Count >= maximum)
-                break;
-        }
-        return ids;
     }
 }

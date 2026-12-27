@@ -1,6 +1,10 @@
 using MikuSB.Data;
 using MikuSB.Data.Excel;
 using MikuSB.Database;
+using MikuSB.GameServer.Game.Activity;
+using MikuSB.GameServer.Game.Inventory;
+using MikuSB.GameServer.Game.Community;
+using MikuSB.GameServer.Game.OnlineLocal;
 using MikuSB.GameServer.Game.Player;
 using MikuSB.GameServer.Game.Reward;
 using MikuSB.Proto;
@@ -64,18 +68,21 @@ internal static class ShopService
     public static JsonObject BuildGoodsList(PlayerInstance player, uint shopId, NtfSyncPlayer sync, bool refresh = false)
     {
         IEnumerable<ShopGoodsExcel> goods;
-        if (shopId > 0 && GameData.ShopGoodsByShop.TryGetValue(shopId, out var list))
+        var history = OfflineDlcShops.IsHistorical(shopId);
+        if (history)
+            goods = OfflineDlcShops.Shelf(player, shopId);
+        else if (shopId > 0 && GameData.ShopGoodsByShop.TryGetValue(shopId, out var list))
             goods = list;
         else if (shopId == 0)
             goods = GameData.ShopGoodsData.Values;
         else
             goods = [];
 
-        var refreshNumber = GetRefreshRollNumber(player, shopId);
-        if (refresh)
-            refreshNumber++;
+        var refreshNumber = history ? 0u : GetRefreshRollNumber(player, shopId);
+        if (refresh && !history)
+            refreshNumber = refreshNumber >= int.MaxValue ? 1u : refreshNumber + 1;
 
-        var availableGoods = goods.OrderBy(x => x.GoodsId).ToList();
+        var availableGoods = history ? goods.ToList() : goods.Where(x => x.Deliverable && OnlineShop.IsOpen(x.ShopId)).OrderBy(x => x.GoodsId).ToList();
         var displayLimit = availableGoods.Count;
         if (GameData.ShopTabData.TryGetValue(shopId, out var tab) && tab.Columns > 0)
             displayLimit = Math.Min(displayLimit, checked((int)tab.Columns));
@@ -121,8 +128,8 @@ internal static class ShopService
         var persistedShop = new JsonObject
         {
             ["shopid"] = (int)shopId,
-            ["version"] = 1,
-            ["listversion"] = 1,
+            ["version"] = history ? (int)OfflineDlcShops.Version(shopId) : 1,
+            ["listversion"] = history ? 0 : 1,
             // `refreshnum` is exclusively the client-visible quota.  Keep it
             // at zero for offline testing so the UI always has its full set of
             // manual refreshes available; rollnum preserves varied shelves.
@@ -142,12 +149,51 @@ internal static class ShopService
         };
     }
 
-    public static JsonObject BuildOpenTimes()
+    internal static Task SendShelf(Connection connection, string param, bool refresh)
     {
-        var result = new JsonObject();
+        const string callback = "ShopLogic_GetGoodsList";
+        var request = ParseNode(param);
+        var id = ReadShopId(request);
+        var period = LocalTables.Value(request, "nOfflinePeriod");
+        var player = connection.Player!;
+        var history = OfflineDlcShops.IsHistorical(id);
+        if (history || request is JsonObject obj && obj.ContainsKey("nOfflinePeriod"))
+        {
+            if (!history || !OfflineDlcShops.Active(player, period, id))
+                return HistoryError(connection, callback, period, id);
+            refresh = false;
+        }
+        // Unknown IDs must not overwrite the string slot of another shop or a goods receipt.
+        // A tab without goods and a legacy shop without a tab are both legitimate.
+        if (id == 0 || !history && !GameData.ShopTabData.ContainsKey(id) && !GameData.ShopGoodsByShop.ContainsKey(id))
+            return CallGSRouter.SendScript(connection, callback, """{"goodsList":[]}""");
+        using var receipt = new ShopReceipt(player, inventory: false);
+        var sync = new NtfSyncPlayer();
+        if (refresh) RestockShop(player, id, sync);
+        var shelf = BuildGoodsList(player, id, sync, refresh);
+        if (history) shelf["nOfflinePeriod"] = period;
+        if (receipt.Commit()) return CallGSRouter.SendScript(connection, callback, shelf.ToJsonString(), sync);
+        return history ? HistoryError(connection, callback, period, id)
+            : CallGSRouter.SendScript(connection, callback, """{"goodsList":[]}""");
+    }
+
+    private static Task HistoryError(Connection connection, string api, uint period, uint shop, uint goods = 0,
+        string? message = null) => CallGSRouter.SendScript(connection, api, new JsonObject
+    {
+        ["nOfflinePeriod"] = period, ["nShopId"] = shop, ["shopId"] = shop,
+        ["nGoodsId"] = goods, ["sErr"] = message ?? "error.BadParam"
+    }.ToJsonString());
+
+    public static JsonArray BuildOpenTimes()
+    {
+        // Misc/Json.lua preserves object keys as strings. Shop.lua stores numeric IDs,
+        // so send the sparse 1-based table as an array. A null hole decodes to nil.
+        var result = new JsonArray();
         foreach (var tab in GameData.ShopTabData.Values)
         {
-            result[tab.ShopId.ToString()] = new JsonObject
+            if (tab.ShopId == 0 || tab.ShopId > ushort.MaxValue) continue;
+            while (result.Count < tab.ShopId) result.Add(null);
+            result[(int)tab.ShopId - 1] = new JsonObject
             {
                 ["nBegin"] = ParseCompactTime(tab.Begin, 202109010000),
                 ["nEnd"] = ParseCompactTime(tab.End, 209912310400)
@@ -174,6 +220,7 @@ internal static class ShopService
     // (rather than deleting them) so an open client receives explicit zeroes.
     public static void RestockShop(PlayerInstance player, uint shopId, NtfSyncPlayer sync)
     {
+        if (OnlineShop.IsOnlineShop(shopId)) return;
         if (!GameData.ShopGoodsByShop.TryGetValue(shopId, out var goods))
             return;
 
@@ -230,53 +277,110 @@ internal static class ShopService
         }
     }
 
-    public static void ConsumePrice(PlayerInstance player, NtfSyncPlayer sync, IReadOnlyList<uint> price, uint count)
+    internal static async Task<(List<uint>? Reward, string? Error)> BuyAsync(
+        PlayerInstance player, NtfSyncPlayer sync, ShopGoodsExcel goods, uint count)
     {
-        if (price.Count >= 4)
+        const string invalid = "error.BadParam";
+        if (!OnlineShop.CanBuy(player, goods, count)) return (null, invalid);
+        var bought = GetBought(player, goods.GoodsId);
+        if (!OfflineDlcShops.Deliverable(goods) || count == 0 || (ulong)bought + count > int.MaxValue)
+            return (null, invalid);
+        if (goods.LimitNum > 0 && bought + count > goods.LimitNum)
+            return (null, "tip.Mall_Limit_Buy");
+
+        var price = goods.Price1;
+        if (price.Count == 0)
+            price = goods.Price2;
+        var reward = goods.Gdpln;
+        if (price.Count is not (0 or 2 or 5) || reward.Count != 5 || reward[4] == 0 ||
+            (ulong)reward[4] * count > int.MaxValue ||
+            (price.Count > 0 && (price[0] == 0 || (ulong)price[^1] * count > uint.MaxValue)))
+            return (null, invalid);
+
+        var amount = price.Count > 0 ? price[^1] * count : 0;
+        var bag = player.InventoryManager.InventoryData.Items.Values;
+        var material = price.Count == 5 ? GameResourceTemplateId.FromGdpl(price) : 0;
+        if (price.Count == 2 && !player.Data.Attrs.Any(a => a.Gid == RewardGrant.CashGroupId &&
+                a.Sid == price[0] * 2 + 1 && a.Val >= amount))
+            return (null, "tip.gold_not_enough");
+        var costItem = price.Count == 5 ? bag.FirstOrDefault(item => item.TemplateId == material &&
+            item.ItemCount >= amount && !InventoryFlags.Protected(item) &&
+            !InventoryExpiry.Expired(item, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) : null;
+        if (price.Count == 5 && costItem == null)
+            return (null, "tip.NotEnoughItem");
+
+        reward[4] *= count;
+        if (reward[0] == 5)
         {
-            var scaled = price.ToList();
-            while (scaled.Count < 5)
-                scaled.Add(1);
-            scaled[4] = Math.Max(1u, scaled[4]) * count;
-            RewardGrant.TryConsume(player, sync, scaled);
-            return;
+            var template = GameResourceTemplateId.FromGdpl(reward);
+            var owned = bag.FirstOrDefault(item => item.TemplateId == template)?.ItemCount ?? 0;
+            if (!GameData.SuppliesData.TryGetValue(template, out var supplies) ||
+                (ulong)owned + reward[4] > InventoryManager.GetSuppliesMaxCount(supplies))
+                return (null, invalid);
         }
 
-        if (price.Count >= 2)
-            RewardGrant.TryConsumeCash(player, sync, price[0], Math.Max(1u, price[1]) * count);
-    }
-
-    public static async Task HandleBuyAsync(Connection connection, string param, string api)
-    {
-        var node = ParseNode(param);
-        var obj = node as JsonObject;
-        var goodsId = ReadGoodsId(obj);
-        var count = Math.Max(1u, ToUInt(obj?["nCount"] ?? obj?["Count"]));
-        var player = connection.Player!;
-        if (goodsId == 0 || !GameData.ShopGoodsData.TryGetValue(goodsId, out var goods))
+        // Purchases are processed sequentially on this connection. A duplicate unique item,
+        // closed template or missing resource produces no grant and must never consume the price.
+        var oldItems = sync.Items.Count;
+        var oldCustom = sync.Custom.Count;
+        var oldCore = sync.Core.Count;
+        if (reward[0] == 1 && OfflineDlcShops.IsHistorical(goods.ShopId))
         {
-            await CallGSRouter.SendScript(connection, api, "{\"sErr\":\"error.BadParam\"}");
-            return;
+            // Include the new character, initial weapon and skin in one committed sync.
+            var card = new SimpleItem { G = 1, D = reward[1], P = reward[2], L = reward[3], Count = reward[4] };
+            var template = GameResourceTemplateId.FromGdpl(reward);
+            if (!MailEquipment.CanGrant(card, template) ||
+                !await MailEquipment.Grant(player, sync, card, template, Random.Shared)) return (null, invalid);
         }
+        else await RewardGrant.GrantAsync(player, sync, reward);
+        if (sync.Items.Count == oldItems && sync.Custom.Count == oldCustom && sync.Core.Count == oldCore)
+            return (null, invalid);
 
-        if (goods.LimitNum > 0 && GetBought(player, goods.GoodsId) + count > goods.LimitNum)
-        {
-            await CallGSRouter.SendScript(connection, api, "{\"sErr\":\"tip.Mall_Limit_Buy\"}");
-            return;
-        }
-
-        var sync = new NtfSyncPlayer();
-        var price = goods.Price1.Count >= 2 ? goods.Price1 : goods.Price2;
-        ConsumePrice(player, sync, price, count);
-
-        var reward = goods.Gdpln.ToList();
-        while (reward.Count < 5)
-            reward.Add(1);
-        reward[4] = Math.Max(1u, reward[4]) * count;
-        await RewardGrant.GrantAsync(player, sync, reward);
+        if (amount > 0 && (price.Count == 2 && !RewardGrant.TryConsumeCash(player, sync, price[0], amount) ||
+            costItem != null && !RewardGrant.TryConsumeItem(player, sync, costItem, amount)))
+            return (null, invalid);
+        OfflineActivityQuests.RecordEvent(player, sync, 8, 0, 1);
         AddBought(player, sync, goods.GoodsId, count);
         SyncGoodsPurchaseState(player, sync, goods.GoodsId);
-        RewardGrant.Save(player);
+        return (reward, null);
+    }
+
+    public static async Task HandleBuyAsync(Connection connection, string param)
+    {
+        var obj = ParseNode(param) as JsonObject;
+        var goodsId = ReadGoodsId(obj);
+        var count = obj != null && (obj.ContainsKey("nCount") || obj.ContainsKey("Count"))
+            ? ToUInt(obj["nCount"] ?? obj["Count"]) : 1u;
+        var player = connection.Player!;
+        const string callback = "ShopLogic_BuyGoods";
+        var period = LocalTables.Value(obj, "nOfflinePeriod");
+        var history = obj?.ContainsKey("nOfflinePeriod") == true;
+        ShopGoodsExcel? goods;
+        if (history)
+        {
+            goods = OfflineDlcShops.Find(goodsId);
+            if (goods == null || !OfflineDlcShops.CanBuy(player, period, goods, count))
+            {
+                await HistoryError(connection, callback, period, goods?.ShopId ?? 0, goodsId);
+                return;
+            }
+        }
+        else if (goodsId == 0 || !GameData.ShopGoodsData.TryGetValue(goodsId, out goods))
+        {
+            await CallGSRouter.RejectShopRequest(connection);
+            return;
+        }
+        var sync = new NtfSyncPlayer();
+        using var receipt = new ShopReceipt(player);
+        var (reward, error) = await BuyAsync(player, sync, goods, count);
+        if (history && reward != null && goods.Gdpln[0] == 1)
+            BuildGoodsList(player, goods.ShopId, sync);
+        if (reward == null || !receipt.Commit())
+        {
+            if (history) await HistoryError(connection, callback, period, goods.ShopId, goodsId, error);
+            else await CallGSRouter.RejectShopRequest(connection, error: error);
+            return;
+        }
 
         var rsp = new JsonObject
         {
@@ -288,7 +392,8 @@ internal static class ShopService
             // which expects one GDPLN row rather than an array of rows.
             ["tbGoods"] = ToJsonArray(reward)
         };
-        await CallGSRouter.SendScript(connection, api, rsp.ToJsonString(), sync);
+        if (history) rsp["nOfflinePeriod"] = period;
+        await CallGSRouter.SendScript(connection, callback, rsp.ToJsonString(), sync);
     }
 
     private static JsonArray ToJsonArray(IEnumerable<uint> values)
@@ -321,7 +426,7 @@ internal static class ShopService
             return u;
         if (value.TryGetValue<int>(out var i) && i > 0)
             return (uint)i;
-        if (value.TryGetValue<long>(out var l) && l > 0)
+        if (value.TryGetValue<long>(out var l) && l is > 0 and <= uint.MaxValue)
             return (uint)l;
         if (value.TryGetValue<string>(out var s) && uint.TryParse(s, out var parsed))
             return parsed;
@@ -342,70 +447,48 @@ internal static class ShopService
 [CallGSApi("ShopLogic_GetGoodsList")]
 public class ShopLogic_GetGoodsList : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
-    {
-        var shopId = ShopService.ReadShopId(ShopService.ParseNode(param));
-        var sync = new NtfSyncPlayer();
-        var rsp = ShopService.BuildGoodsList(connection.Player!, shopId, sync);
-        DatabaseHelper.SaveDatabaseType(connection.Player!.Data);
-        await CallGSRouter.SendScript(connection, "ShopLogic_GetGoodsList", rsp.ToJsonString(), sync);
-    }
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        ShopService.SendShelf(connection, param, refresh: false);
 }
 
 [CallGSApi("ShopLogic_RefreshGoods")]
 public class ShopLogic_RefreshGoods : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
-    {
-        var shopId = ShopService.ReadShopId(ShopService.ParseNode(param));
-        var sync = new NtfSyncPlayer();
-        ShopService.RestockShop(connection.Player!, shopId, sync);
-        var rsp = ShopService.BuildGoodsList(connection.Player!, shopId, sync, refresh: true);
-        DatabaseHelper.SaveDatabaseType(connection.Player!.Data);
-        await CallGSRouter.SendScript(connection, "ShopLogic_GetGoodsList", rsp.ToJsonString(), sync);
-    }
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        ShopService.SendShelf(connection, param, refresh: true);
 }
 
 [CallGSApi("ShopLogic_UpdateShop")]
 public class ShopLogic_UpdateShop : ICallGSHandler
 {
-    public async Task Handle(Connection connection, string param, ushort seqNo)
-    {
-        var shopId = ShopService.ReadShopId(ShopService.ParseNode(param));
-        var sync = new NtfSyncPlayer();
-        ShopService.RestockShop(connection.Player!, shopId, sync);
-        var rsp = ShopService.BuildGoodsList(connection.Player!, shopId, sync, refresh: true);
-        DatabaseHelper.SaveDatabaseType(connection.Player!.Data);
-        // Lua only registers this callback name and closes its loading mask
-        // there, including for a manual refresh request.
-        await CallGSRouter.SendScript(connection, "ShopLogic_GetGoodsList", rsp.ToJsonString(), sync);
-    }
+    public Task Handle(Connection connection, string param, ushort seqNo) =>
+        ShopService.SendShelf(connection, param, refresh: true);
 }
 
 [CallGSApi("ShopLogic_BuyGoods")]
 public class ShopLogic_BuyGoods : ICallGSHandler
 {
     public Task Handle(Connection connection, string param, ushort seqNo)
-        => ShopService.HandleBuyAsync(connection, param, "ShopLogic_BuyGoods");
+        => ShopService.HandleBuyAsync(connection, param);
 }
 
 [CallGSApi("ShopLogic_Buy")]
 public class ShopLogic_Buy : ICallGSHandler
 {
     public Task Handle(Connection connection, string param, ushort seqNo)
-        => ShopService.HandleBuyAsync(connection, param, "ShopLogic_Buy");
+        => ShopService.HandleBuyAsync(connection, param);
 }
 
 [CallGSApi("ShopLogic_BuyItem")]
 public class ShopLogic_BuyItem : ICallGSHandler
 {
     public Task Handle(Connection connection, string param, ushort seqNo)
-        => ShopService.HandleBuyAsync(connection, param, "ShopLogic_BuyItem");
+        => ShopService.HandleBuyAsync(connection, param);
 }
 
 [CallGSApi("ShopLogic_ExchangeGoods")]
 public class ShopLogic_ExchangeGoods : ICallGSHandler
 {
     public Task Handle(Connection connection, string param, ushort seqNo)
-        => ShopService.HandleBuyAsync(connection, param, "ShopLogic_ExchangeGoods");
+        => ShopService.HandleBuyAsync(connection, param);
 }

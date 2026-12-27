@@ -34,6 +34,8 @@ public class BaseGameItemInfo
     public ItemFlagEnum Flag { get; set; } = ItemFlagEnum.FLAG_READED;
     public uint Level { get; set; }
     public uint Exp { get; set; }
+    public List<uint>? MonsterAffixes { get; set; }
+    public uint Expiration { get; set; }
 
     public virtual Item ToProto()
     {
@@ -44,8 +46,14 @@ public class BaseGameItemInfo
             Count = ItemCount,
             Flag = (uint)Flag
         };
+        proto.Expiration = Expiration;
         if (Level > 0 || Exp > 0)
             proto.Enhance = new Enhance { Level = Level, Exp = Exp };
+        if (MonsterAffixes is { Count: > 0 })
+        {
+            proto.Enhance ??= new Enhance();
+            proto.Enhance.Affixs.AddRange(MonsterAffixes);
+        }
         return proto;
     }
 }
@@ -62,6 +70,7 @@ public abstract class GrowableItemInfo : BaseGameItemInfo
 
 public class GameWeaponInfo : GrowableItemInfo
 {
+    public uint ProjectedParts { get; set; }
     [SugarColumn(IsJson = true)] public Dictionary<uint, ulong> PartSlots { get; set; } = [];
 
     public override Item ToProto()
@@ -71,6 +80,7 @@ public class GameWeaponInfo : GrowableItemInfo
             Id = UniqueId,
             Template = TemplateId,
             Count = ItemCount,
+            Expiration = Expiration,
             Flag = (uint)Flag,
             Enhance = new Enhance
             {
@@ -80,6 +90,7 @@ public class GameWeaponInfo : GrowableItemInfo
                 Evolue = Evolue
             }
         };
+        if (ProjectedParts != 0) proto.Enhance.Affixs.AddRange([1u, ProjectedParts]);
         foreach (var (slot, uid) in PartSlots)
             proto.Slots[slot] = uid;
         return proto;
@@ -98,6 +109,7 @@ public class GameSkinInfo : BaseGameItemInfo
             Id = UniqueId,
             Template = TemplateId,
             Count = ItemCount,
+            Expiration = Expiration,
             Flag = (uint)Flag,
         };
         proto.Slots[(uint)ItemSkinSlotTypeEnum.SLOT_CARD_SKIL_TYPE] = Math.Min(SkinType, 1);
@@ -119,6 +131,7 @@ public class GameSupportCardInfo : BaseGameItemInfo
             Id = UniqueId,
             Template = TemplateId,
             Count = ItemCount,
+            Expiration = Expiration,
             Flag = (uint)Flag,
             Enhance = new Enhance
             {

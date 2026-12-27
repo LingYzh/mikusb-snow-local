@@ -1,14 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>SnowbreakLocalLauncher</AssemblyName>
     <RootNamespace>MikuSB.LocalLauncher</RootNamespace>
     <ApplicationIcon>..\MikuSB\Source\Snowbreak.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyTitle>尘白禁区 · 本地启动器</AssemblyTitle>
+    <Version>2.4.1</Version>
+    <PublishSingleFile Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
   </PropertyGroup>
-
+  <ItemGroup>
+    <Compile Remove="Legacy\**\*.cs" />
+    <Compile Include="..\Common\Configuration\LocalEndpoint.cs" Link="Services\LocalEndpoint.cs" />
+    <Compile Include="..\Common\Configuration\LocalEndpoint.Status.cs" Link="Services\LocalEndpoint.Status.cs" />
+    <Compile Include="..\Common\Configuration\LocalControl.cs" Link="Services\LocalControl.cs" />
+    <Compile Include="..\Common\Configuration\LocalLogin.cs" Link="Services\LocalLogin.cs" />
+    <Compile Include="..\Common\Configuration\LocalRewardOptions.cs" Link="Services\LocalRewardOptions.cs" />
+    <Compile Include="..\Common\Configuration\LocalLoginNotice.cs" Link="Services\LocalLoginNotice.cs" />
+    <Resource Include="Design\Ridge.png" />
+    <Resource Include="..\MikuSB\Source\Snowbreak.ico" Link="Snowbreak.ico" />
+  </ItemGroup>
 </Project>
