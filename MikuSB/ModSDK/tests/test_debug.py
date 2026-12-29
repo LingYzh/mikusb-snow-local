@@ -58,7 +58,7 @@ class DebugTests(unittest.TestCase):
         with patch.object(debug, "install_hook") as install:
             events = self.replay(HELLO)
         install.assert_not_called()
-        self.assertEqual([(e["event"], e["title"]) for e in events], [("page", "模组")])
+        self.assertEqual([(e["event"], e["title"]) for e in events], [("page", "扩展功能")])
 
     def test_back_open_reset_and_reload(self):
         project = self.project()
@@ -66,7 +66,7 @@ class DebugTests(unittest.TestCase):
             events = self.replay(project, "--steps", "1,show,back,back,open,reset,1,reload,quit")
         self.assertEqual(read.call_count, 2)
         self.assertEqual([e["title"] for e in events if e["event"] == "page"],
-                         ["模组", "测试", "测试", "模组", "模组", "模组", "测试", "模组"])
+                         ["扩展功能", "测试", "测试", "扩展功能", "扩展功能", "扩展功能", "测试", "扩展功能"])
         self.assertEqual([e["text"] for e in events if e["event"] == "log"], ["卸载"] * 3)
         self.assertEqual(sum(e["event"] == "leave" for e in events), 1)
 
@@ -128,7 +128,7 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(error["modId"], "example.hello")
         self.assertIn("example.hello/main.lua:9", error["text"])
         self.assertIn("有意报错", error["text"])
-        self.assertEqual([e["title"] for e in events if e["event"] == "page"], ["模组", "模组"])
+        self.assertEqual([e["title"] for e in events if e["event"] == "page"], ["扩展功能", "扩展功能"])
 
     def test_trace_uses_only_original_source_lines_and_named_locals(self):
         events = self.replay(self.project(), "--steps", "1", "--trace")

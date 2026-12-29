@@ -7,6 +7,9 @@ local center = SDK.Mod.register()
 ---@field season? integer
 ---@field menu? SnowRegisteredMenu
 
+---@class CenterGroup : SnowCatalogGroup<CenterRow>
+---@field manageMods? boolean
+
 local notes = {
     meal = "查看可用时段和领取状态，选中补给后按原菜单提示操作。",
     house = "查看基地进度、入住情况和可领取内容。",
@@ -27,7 +30,7 @@ local notes = {
 
 local function limit(s, n)
     local nextChar = utf8.offset(s, n + 1)
-    if not nextChar then return s end
+    if not nextChar or nextChar > #s then return s end
     return s:sub(1, utf8.offset(s, n) - 1) .. "…"
 end
 
@@ -55,13 +58,44 @@ end
 local function selectRow(row)
     if row.menu then
         SDK.UI.openMenu(row.menu.modId, row.menu.id)
-    elseif row.key == "manager" then
-        SDK.Mod.openManager()
     elseif row.key == "about" then
         SDK.UI.showDetail("关于单机中心", row.detail)
     else
         SDK.Game.navigate(row.key, row.season)
     end
+end
+
+---@param groups CenterGroup[]
+local function addFeatures(groups)
+    local targets = {dlc=groups[1], recruit=groups[2], tools=groups[3]}
+    local tabs, entries = {}, {}
+    for i, menu in ipairs(SDK.Mod.getMenus()) do
+        entries[i] = {menu=menu, index=i}
+    end
+    table.sort(entries, function(a, b)
+        if a.menu.order == b.menu.order then return a.index < b.index end
+        return a.menu.order < b.menu.order
+    end)
+    for _, entry in ipairs(entries) do
+        local menu = entry.menu
+        local group = targets[menu.placement]
+        if menu.tab then
+            group = tabs[menu.tab]
+            if not group then
+                group = {label=menu.tab, rows={}}
+                tabs[menu.tab] = group
+                groups[#groups+1] = group
+            end
+        end
+        local rows = group.rows
+        rows[#rows+1] = {
+            key="extension", menu=menu, label=menu.title, short=menu.short,
+            subtitle=menu.subtitle or menu.name, detail=menu.detail or ("由「" .. menu.name .. "」提供。"),
+            keywords=menu.modId .. " " .. menu.name .. " " .. (menu.keywords or ""),
+            action=menu.action or "打开",
+        }
+    end
+    return #entries
 end
 
 local function openCenter()
@@ -84,41 +118,25 @@ local function openCenter()
         key="default", label="恢复默认期", keywords="活动日历 重置 选期", action="恢复默认期",
         detail="取消固定选期，重新跟随本机活动日历。确认后才会保存。",
     }
-    ---@type CenterRow[]
-    local extensions = {}
-    for _, menu in ipairs(SDK.Mod.getMenus()) do
-        if menu.modId == "snow.cg_gallery" and menu.id == "main" then
-            pools[#pools+1] = {
-                key="movies", menu=menu, label=menu.title, subtitle="角色影片 · 武器影片 · 版本对照",
-                detail="按角色、武器或卡池名查找影片。可直接切换版本，播放不会发起招募。",
-                keywords="角色 武器 重播 影片 版本 CG 鉴赏", action="打开片库",
-            }
-        end
-        extensions[#extensions + 1] = {
-            key="extension", menu=menu, label=menu.title, short=menu.short, subtitle=menu.name,
-            detail=menu.modId .. "  ·  v" .. menu.version, keywords=menu.modId, action="打开模组",
-        }
-    end
-    local menuCount = #extensions
-    if SDK.Mod.canManage() then
-        extensions[#extensions+1] = {key="manager", label="模组管理", action="管理模组", subtitle="本机已安装的模组",
-            detail="启用或停用已安装的扩展。单机中心始终保留。", keywords="设置 开关 启用 停用 CG"}
-    end
-    extensions[#extensions + 1] = {
-        key="about", label=center.name, subtitle="v" .. center.version, action="查看说明",
-        detail="Lua Mod SDK " .. SDK.version .. "  ·  API " .. SDK.apiVersion
-            .. "\n已加载其他模组入口 " .. menuCount .. " 个。\n在历期 DLC 搜索期号、名称、推荐角色或武器。可从招募图鉴查看关联卡池。浏览不会更改选期，切换时会再次确认。",
-    }
-    extensions[#extensions + 1] = {
-        key="legacy", label="经典菜单", subtitle="单机玩法", action="打开经典菜单",
-        detail="按原来的顺序浏览单机玩法。返回时保留当前选择，右上角可直接退出。",
-    }
-    SDK.UI.showCatalog(center.name, {
+    ---@type CenterGroup[]
+    local groups = {
         {label="历期 DLC", rows=seasons(), empty="暂无可见期次"},
         {label="历期招募", rows=pools, empty="当前未开放招募入口"},
         {label="其他玩法", rows=tools},
-        {label="模组", rows=extensions},
-    }, selectRow)
+    }
+    local menuCount = addFeatures(groups)
+    tools[#tools+1] = {
+        key="legacy", label="经典菜单", subtitle="单机玩法", action="打开经典菜单",
+        detail="按原来的顺序浏览单机玩法。",
+    }
+    tools[#tools+1] = {
+        key="about", label="关于单机中心", subtitle="v" .. center.version, action="查看说明",
+        detail="Lua Mod SDK " .. SDK.version .. "  ·  API " .. SDK.apiVersion
+            .. "\n已加载 " .. menuCount .. " 个扩展入口。可在「模组」查看位置和启停状态。"
+            .. "\n在历期 DLC 搜索期号、名称、推荐角色或武器。可从招募图鉴查看关联卡池。浏览不会更改选期，切换时会再次确认。",
+    }
+    groups[#groups+1] = {label="模组", rows={}, manageMods=true}
+    SDK.UI.showCatalog(center.name, groups, selectRow)
 end
 
 center:onReady(function()

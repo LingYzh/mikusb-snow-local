@@ -112,8 +112,12 @@ SDK.UI.showCatalog("x",{{label="x",rows={{label="x",movie=original,action="播�
         for bundled in (True, False):
             h, r, select = session(CENTER, GALLERY, bundled=bundled)
             self.assertTrue(r.open(r, h.close, "snow.center"))
-            self.assertEqual(h.page.groups[2].rows[2].label, "CG 鉴赏")
-            h.reply(select(2, 2))
+            self.assertEqual(len(h.page.groups[2].rows), 1)
+            self.assertEqual(h.page.groups[4].label, "CG 鉴赏")
+            self.assertTrue(h.page.groups[4].direct)
+            jump = select(2, 1, "常驻")
+            jump.direct = 4
+            h.reply(jump)
             groups = h.page.groups
             self.assertEqual([len(groups[i].rows) for i in range(1, 8)], [35, 33, 19, 18, 36, 19, 24])
             h.reply(select(7, 2, "过场"))
@@ -130,34 +134,53 @@ SDK.UI.showCatalog("x",{{label="x",rows={{label="x",movie=original,action="播�
             h.reply(select(2, 1))
             self.assertEqual((h.page.kind, h.page.group), ("catalog", 2))
             h.reply(None)
-            self.assertEqual(h.page.group, 2)
+            self.assertEqual((h.page.group, h.page.index, h.page.query), (2, 1, "常驻"))
             self.assertEqual((h.writes, len(h.routes)), (0, 0))
+
+    def test_archive_binds_one_enabled_gallery_without_loading_unrelated_mods(self):
+        other = replace(GALLERY, manifest={**GALLERY.manifest, "id": "other", "name": "其他片库"})
+        unrelated = replace(CENTER, source='error("should not load")')
+        for bundled in (True, False):
+            h, r, _ = session(unrelated, GALLERY, other, bundled=bundled)
+            root, _ = r.collect(r, None, None, "riki")
+            self.assertEqual((len(root["items"]), len(h.logs), h.reads), (1, 0, 0))
+            self.assertFalse(r.open(r, h.close, "other", "main", "riki"))
+            self.assertTrue(r.open(r, h.close, "snow.cg_gallery", "main", "riki"))
+            self.assertEqual(h.page.groups[1].label, "角色影片")
+            h.reply(None)
+            self.assertEqual(h.closed, 1)
+            h.flags["snow.cg_gallery"] = False
+            self.assertFalse(r.open(r, h.close, "snow.cg_gallery", "main", "riki"))
+            self.assertTrue(r.open(r, h.close, "other", "main", "riki"))
+            h.flags["other"] = False
+            root, _ = r.collect(r, None, None, "riki")
+            self.assertEqual((len(root["items"]), len(h.logs), h.reads, h.writes), (0, 0, 0, 0))
 
     def test_preference_rebuild_and_reset(self):
         h, r, select = session(CENTER, GALLERY)
         r.open(r, h.close, "snow.center")
-        h.reply(select(4, 2))
-        self.assertEqual(h.page.groups[1].rows[1].action, "停用模组")
+        self.assertEqual(len(h.page.groups[5].rows), 1)
+        self.assertEqual(h.page.groups[5].rows[1].action, "停用模组")
+        self.assertIn("单机中心 › CG 鉴赏\n图鉴首页 › CG 鉴赏", h.page.groups[5].rows[1].detail)
         h.fault = True
-        h.reply(select(1, 1))
+        h.reply(select(5, 1))
         self.assertEqual(h.writes, 0)
-        self.assertEqual(h.page.groups[1].rows[1].action, "停用模组")
+        self.assertEqual(h.page.groups[5].rows[1].action, "停用模组")
         h.fault = False
         old = h.reply
-        old(select(1, 1))
-        self.assertFalse(old(select(1, 1)))
+        old(select(5, 1, "cg"))
+        self.assertFalse(old(select(5, 1)))
         self.assertEqual(h.writes, 1)
-        self.assertEqual(h.page.groups[1].rows[1].action, "启用模组")
-        h.reply(None)
+        self.assertEqual(h.page.groups[4].rows[1].action, "启用模组")
+        self.assertEqual((h.page.group, h.page.query), (4, "cg"))
         self.assertEqual(len(h.page.groups[2].rows), 1)
         r.reset(r)
         self.assertFalse(r.open(r, h.close, "snow.cg_gallery"))
         r.open(r, h.close, "snow.center")
         h.reply(select(4, 1))
-        h.reply(select(1, 1))
-        h.reply(None)
         self.assertEqual(h.writes, 2)
-        self.assertEqual(h.page.groups[2].rows[2].label, "CG 鉴赏")
+        self.assertEqual(h.page.groups[4].label, "CG 鉴赏")
+        self.assertEqual(h.page.group, 5)
         h.reply(select(4, 1))
         self.assertEqual(h.page.title, "CG 鉴赏")
 

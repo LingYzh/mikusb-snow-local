@@ -2,7 +2,7 @@
 
 ---入口用 `---@type SnowSDK` 标注 `local SDK = ...`。无需加载此文件。
 ---@class SnowSDK
----@field version '0.4.1' SDK 版本，与扩展版本独立。
+---@field version '0.6.0' SDK 版本，与扩展版本独立。
 ---@field apiVersion 1 清单 api 所需的接口版本。
 ---@field Mod SnowModAPI 注册扩展。
 ---@field UI SnowUI 菜单、列表、详情与提示，需要 ui.menu。
@@ -20,7 +20,18 @@
 ---@field register fun(identity?: SnowModIdentity): SnowMod 在入口顶层调用一次。默认读取清单，显式传入的三个字段必须与清单一致。
 ---@field getMenus fun(): SnowRegisteredMenu[] 获取本会话中其他可用扩展的菜单副本。需要 ui.catalog。
 
----@class SnowRegisteredMenu
+---@class SnowMenuPresentation
+---@field placement? 'dlc'|'recruit'|'tools'|'tab' 在单机中心归入历期 DLC、历期招募、其他玩法或自定义分类。默认 tools。
+---@field tab? string 自定义分类名，最多 7 字。同名归为一栏。填写时可省略 placement。
+---@field direct? boolean 此自定义分类只有一个入口时，点击栏目直接打开它。多个入口时显示列表。
+---@field shortcut? 'riki' 在图鉴首页提供片库入口。需要 ui.catalog 和 game.movies。
+---@field order? integer 扩展入口顺序，-999 至 999，默认 0。越小越靠前，同值按注册顺序。
+---@field subtitle? string 入口副标题，单行，最多 128 字。
+---@field detail? string 功能说明，最多 2048 字，可换行。
+---@field keywords? string 额外搜索词，单行，最多 896 字。自动加入模组 ID 和名称。
+---@field action? string 操作按钮文字，单行，最多 16 字，建议 8 字以内。
+
+---@class SnowRegisteredMenu : SnowMenuPresentation
 ---@field modId string 所属 Mod 的清单 ID。
 ---@field name string 所属 Mod 的显示名。
 ---@field version string 所属 Mod 的版本。
@@ -32,7 +43,7 @@
 ---@field onReady fun(self: SnowMod, fn: fun()) 必须用 mod:onReady(fn) 注册一次。宿主初始化当前会话时调用 fn。
 ---@field onUnload fun(self: SnowMod, fn: fun()) 可用 mod:onUnload(fn) 注册一次，在会话结束时清理状态。
 
----@class SnowMenu
+---@class SnowMenu : SnowMenuPresentation
 ---@field id? string 本扩展内唯一，默认 main，格式同扩展 ID。
 ---@field title string 入口标题，单行，最多 128 个码点。
 ---@field short? string 紧凑按钮文字，单行，最多 7 个码点。

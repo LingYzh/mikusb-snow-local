@@ -1,8 +1,8 @@
 -- Native kit for one local screen. Unit positions are relative to the centre
 -- of the HUD, so the game still owns DPI scaling and the focus stack.
-local function makeCanvas(screen, fontSource)
+local function makeCanvas(screen, fontSource, headerRoot)
     local treeRoot = screen.WidgetTree and screen.WidgetTree.RootWidget
-    local root = treeRoot
+    local root = headerRoot or treeRoot
     if not (root and root.AddChildToCanvas) then
         local p = screen.ScrollContent
         while p and p.GetParent do
@@ -18,12 +18,13 @@ local function makeCanvas(screen, fontSource)
     local scale = math.min(1, viewport.X / dpi / 1680, viewport.Y / dpi / 956)
     local anchors = UE4.FAnchors()
     local v = UE4.FVector2D
-    anchors.Minimum, anchors.Maximum = v(.5,.5), v(.5,.5)
     local W, H = 1600, 896
+    local anchorY = headerRoot and 0 or .5
+    anchors.Minimum, anchors.Maximum = v(.5,anchorY), v(.5,anchorY)
     -- Snapshot the original branches *before* attaching the new surface.
     -- The decorative frame and blur animate independently of ScrollContent.
     local stock, branch, parent = {}, nil, root
-    while parent do
+    while parent and not headerRoot do
         if parent.GetChildrenCount and parent.GetChildAt then
             for i=0,parent:GetChildrenCount()-1 do
                 local child = parent:GetChildAt(i)
@@ -80,6 +81,7 @@ local function makeCanvas(screen, fontSource)
         kit.nodes = {}
     end
     function kit.commit()
+        if headerRoot then return 0 end
         if screen.StopAllAnimations then screen:StopAllAnimations() end
         for _, w in ipairs({screen.ScrollContent,screen.BtnOk,screen.BtnSubmit}) do
             WidgetUtils.Collapsed(w,true)
@@ -101,7 +103,7 @@ local function makeCanvas(screen, fontSource)
     function kit.move(element, x, y, w, h)
         if element.x==x and element.y==y and element.w==w and element.h==h then return end
         element.x,element.y,element.w,element.h = x,y,w,h
-        element.slot:SetPosition(v((x-W/2)*scale, (y-H/2)*scale))
+        element.slot:SetPosition(v((x-W/2)*scale, (y-H*anchorY)*scale))
         element.slot:SetSize(v(w*scale, h*scale))
     end
     function kit.add(widget, x, y, w, h, z, interactive)
@@ -135,6 +137,12 @@ local function makeCanvas(screen, fontSource)
     end
     function kit.label(x,y,w,h,px,hex,center,z)
         local widget = create(UE4.UTextBlock, "untext")
+        -- Riki's own text blocks are numeric counters. Use the same Chinese
+        -- typeface as the library without replacing either counter.
+        if headerRoot and not fontSource then
+            local ok, donor = pcall(LoadWidget, "/Game/UI/UMG/Common/Widgets/uw_screen_item.uw_screen_item_C")
+            if ok and donor then fontSource = donor.untext end
+        end
         -- SetFont copies the game's typeface. Adjust our private instance,
         -- keeping the source's size and material unchanged.
         if fontSource and fontSource.Font then widget:SetFont(fontSource.Font) end
@@ -177,10 +185,10 @@ local function makeCanvas(screen, fontSource)
             button.text = value
             caption.set(value, button.ink)
         end
-        function button.place(left,top,width,height,inset)
+        function button.place(left,top,width,height,inset,trailing)
             kit.move(base,left,top,width,height)
             inset = inset or 0
-            kit.move(caption,left+4+inset,top+(height-px*1.4)/2,width-8-inset,px*1.5)
+            kit.move(caption,left+4+inset,top+(height-px*1.4)/2,width-8-inset-(trailing or 0),px*1.5)
             kit.move(button,left,top,width,height)
         end
         local show = button.show

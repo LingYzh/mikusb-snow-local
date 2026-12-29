@@ -57,6 +57,18 @@ class OfflinePreview(unittest.TestCase):
         (mod / "main.lua").write_text(script, encoding="utf-8")
         return mod
 
+    def test_gallery_is_a_direct_tab_and_movie_export_is_self_contained(self):
+        gallery = core.SDK_ROOT / "mods/cg_gallery"
+        groups = self.data(self.export(CENTER, SEASONS, gallery))["groups"]
+        self.assertEqual((len(groups[1]["rows"]), groups[3]["label"]), (1, "CG 鉴赏"))
+        self.assertIs(groups[3]["direct"], True)
+        self.assertNotIn("direct", groups[4])
+        movie = self.export(gallery, out=self.root / "片库.html")
+        self.assertEqual(len(self.data(movie)["groups"]), 7)
+        self.assertNotIn("history.back()", movie)
+        self.assertNotIn("index.html?", movie)
+        self.assertIn("function returnToSource(){location.reload()}", movie)
+
     def test_center_uses_real_snapshot_and_local_components(self):
         html = self.export(CENTER, SEASONS)
         data = self.data(html)
@@ -65,6 +77,9 @@ class OfflinePreview(unittest.TestCase):
         self.assertEqual(len(data["groups"][0]["rows"]), 4)
         self.assertTrue(data["groups"][0]["rows"][0]["current"])
         self.assertEqual(data["groups"][3]["rows"][0]["label"], "历期速览")
+        self.assertEqual(data["groups"][3]["rows"][0]["status"], "已启用")
+        self.assertEqual(data["groups"][3]["rows"][0]["action"], "停用模组")
+        self.assertEqual(next(r["action"] for r in data["groups"][2]["rows"] if r["label"]=="历期速览"), "浏览期次")
         for name in ("tokens.css", "components.css", "preview.css", "components.js", "center.js"):
             self.assertIn((preview.UI / name).read_text(encoding="utf-8"), html)
         for text in ("离线预览", "操作仅模拟", "notice.showModal()", "原生窗口", "宽屏预览", "default-src 'none'"):

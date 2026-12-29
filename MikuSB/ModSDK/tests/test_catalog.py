@@ -52,6 +52,9 @@ class CatalogContracts(unittest.TestCase):
             self.assertNotIn("season", first)
             self.assertNotIn("key", first)
             self.assertNotIn("menu", h.page.groups[4].rows[1])
+            self.assertNotIn("entry", h.page.groups[4].rows[1])
+            self.assertEqual(h.page.groups[4].rows[1].action, "查看信息")
+            self.assertEqual(h.page.groups[3].rows[2].label, "你好，单机玩法")
             reply = h.reply
             self.assertTrue(reply(select(1, 1, "7")))
             self.assertFalse(reply(select(1, 2)))
@@ -80,10 +83,10 @@ class CatalogContracts(unittest.TestCase):
         for h, r, select in self.sessions(CENTER, HELLO):
             self.assertTrue(r.open(r, h.close, "snow.center"))
             parent = h.page
-            h.reply(select(4, 1, "你好"))
+            h.reply(select(3, 2, "你好"))
             self.assertEqual(h.page.kind, "detail")
             h.reply(None)
-            self.assertEqual((h.page.title, h.page.group, h.page.index, h.page.query), (parent.title, 4, 1, "你好"))
+            self.assertEqual((h.page.title, h.page.group, h.page.index, h.page.query), (parent.title, 3, 2, "你好"))
             h.rejected = True
             h.reply(select(1, 2, "36"))
             self.assertIn("请稍后", h.alerts[1])
@@ -118,7 +121,7 @@ class CatalogContracts(unittest.TestCase):
         for h, r, select in self.sessions(CENTER, HELLO):
             h.keepOrigin = True
             self.assertTrue(r.open(r, h.close, "snow.center"))
-            self.assertTrue(h.reply(select(4, 1)))
+            self.assertTrue(h.reply(select(3, 2)))
             self.assertEqual(h.page.kind, "detail")
             closed = h.reply
             self.assertTrue(closed(None, True))

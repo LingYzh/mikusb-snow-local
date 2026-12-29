@@ -110,6 +110,10 @@ const SoloScreen = (() => {
   function entry(pressed = false) {
     return `<button class="lobby-entry${pressed ? " is-pressed" : ""}" data-action="open">${grid()}<b>单机中心</b></button>`;
   }
+  function rikiEntry() {
+    return `<button class="riki-entry" data-action="gallery">
+      <i aria-hidden="true"><span></span></i><b>CG 鉴赏</b></button>`;
+  }
   function editor(category, query) {
     const prompt = escape(category().placeholder || "搜索期号或名称");
     return `<div class="screen-bar" role="search" aria-label="${ui.escape(category().label)}">
@@ -140,6 +144,12 @@ const SoloScreen = (() => {
   }
   function result(item, i, selected, wide) {
     const title = item.short || item.label;
+    if (item.status) {
+      const state = item.status === "已启用" ? "enabled" : "inactive";
+      return `<button class="screen-result mod-choice" data-choice="${i}" aria-pressed="${selected}">
+        <b>${escape(title)}</b><small class="${state}">${escape(item.status)}</small>
+      </button>`;
+    }
     const caption = item.label.replace(/^第\s*[0-9０-９]+\s*期\s*·\s*/, "");
     const note = item.current ? "当前" : wide && title !== item.label ? caption : "";
     return `<button class="screen-result" data-choice="${i}" aria-pressed="${selected}" aria-label="${escape(item.label)}">
@@ -460,5 +470,5 @@ const SoloScreen = (() => {
     return `<h3>${escape(book.title)}</h3>${book.art && !index ? artwork(book.art) : ""}<article class="reader-copy">${lines.map(line =>
       `<p>${escape(line) || "&nbsp;"}</p>`).join("")}</article>${controls}`;
   }
-  return {grid, layout, result, action, entry, editor, detail, paginate, report, readerTabs, seasonBooks, itemBook, itemPreview, bannerBook, memberBook, bannerPreview};
+  return {grid, layout, result, action, entry, rikiEntry, editor, detail, paginate, report, readerTabs, seasonBooks, itemBook, itemPreview, bannerBook, memberBook, bannerPreview};
 })();

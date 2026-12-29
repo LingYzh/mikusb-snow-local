@@ -51,7 +51,7 @@ class RuntimeTests(unittest.TestCase):
     def test_lifecycle_and_stale_callbacks(self):
         plugin = mod("""
 local m=SDK.Mod.register({id="demo", name='引号 " 和反斜杠 \\\\', version="1.0.0"})
-assert(SDK.version=='0.4.1' and SDK.apiVersion==1)
+assert(SDK.version=='0.6.0' and SDK.apiVersion==1)
 local counter=0
 m:onReady(function()
     print('ready', m.id)
@@ -182,7 +182,7 @@ SDK.UI.showDetail("第二个", "独立")
             self.assertEqual(h.page.rows[1].label, "normal")
             h.reply(1)
             self.assertEqual(h.alerts[1], "正常")
-            self.assertEqual(h.page.title, "模组")
+            self.assertEqual(h.page.title, "扩展功能")
             self.assertEqual(h.reads, 0)
 
     def test_menu_validation_error_recovery_and_back(self):
@@ -201,14 +201,14 @@ SDK.UI.showDetail("第二个", "独立")
             r.open(r, h.close)
             for i in range(1, len(mistakes) + 1):
                 h.reply(i)
-                self.assertEqual(h.page.title, "模组")
+                self.assertEqual(h.page.title, "扩展功能")
                 self.assertEqual(h.logs[i].level, "error")
                 self.assertEqual(h.logs[i].id, "case" + str(i - 1))
             self.assertEqual(len(h.alerts), len(mistakes))
             h.reply(len(mistakes) + 1)
             self.assertEqual(h.page.text, "暂无可显示的项目。")
             h.reply(None)
-            self.assertEqual(h.page.title, "模组")
+            self.assertEqual(h.page.title, "扩展功能")
             h.fail = True
             self.assertFalse(r.open(r, h.close))
             self.assertEqual(h.closed, 1)
@@ -237,5 +237,5 @@ end)
                 h.reply(None)
                 h.reply(None)
             self.assertEqual(len(h.logs), 1)
-            self.assertEqual(h.page.title, "模组")
+            self.assertEqual(h.page.title, "扩展功能")
             self.assertEqual(h.reads, 0)

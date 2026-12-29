@@ -242,7 +242,7 @@ class Preview:
             activities=wrap(self.activities),
             catalog=wrap(self.catalog),
             movies=wrap(self.movies),
-            canManage=wrap(lambda: any("game.movies" in m.manifest["capabilities"] for m in mods)),
+            canManage=wrap(lambda: True),
             isModEnabled=wrap(lambda key: self.preferences.get(key, True)),
             setEnabled=wrap(self.set_enabled),
             destinations=wrap(self.destinations),
@@ -328,7 +328,8 @@ class Preview:
             for i in range(1, len(page.groups) + 1):
                 group = page.groups[i]
                 rows = [dict(group.rows[j]) for j in range(1, len(group.rows) + 1)]
-                groups.append({"label": group.label, "short": group.short, "empty": group.empty, "rows": rows})
+                groups.append({"label": group.label, "short": group.short, "empty": group.empty, "rows": rows,
+                               "direct": group.direct is True})
             self.page.update(groups=groups, group=page.group, index=page.index, query=page.query)
             self.filter_catalog(page.group, page.query)
         elif page.kind == "movie":
@@ -364,7 +365,8 @@ class Preview:
         for number, index in enumerate(page["visible"], 1):
             row = group["rows"][index - 1]
             current = "（当前）" if row["current"] else ""
-            lines.append(f"  {number}. {row['label']}{current}")
+            status = f" · {row['status']}" if row.get("status") else ""
+            lines.append(f"  {number}. {row['label']}{current}{status}")
         if not page["visible"]:
             lines.append("没有匹配的结果。输入 query 清空搜索。" if page["query"] else group["empty"] or "暂无可用内容。")
         lines.append("group 序号 切换分类 · query 关键词 搜索 · 输入行号查看详情 · back 返回")
@@ -388,6 +390,9 @@ class Preview:
             if (not value.isascii() or not value.isdecimal() or len(value) > 18
                     or not 1 <= int(value) <= len(page["groups"])):
                 raise core.SDKError(f"分类序号无效，请用 group 1 至 group {len(page['groups'])}。")
+            if page["groups"][int(value) - 1]["direct"]:
+                return self.respond(self.lua.table(direct=int(value), group=page["group"],
+                                                   index=page["index"], query=page["query"]))
             self.filter_catalog(int(value), "")
         elif verb == "query":
             if re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]", value):

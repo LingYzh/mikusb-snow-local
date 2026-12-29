@@ -58,5 +58,9 @@ local function browse()
 end
 
 mod:onReady(function()
-    SDK.UI.addMenu({ id = "browse", title = mod.name, onClick = browse })
+    SDK.UI.addMenu({
+        id = "browse", title = mod.name, placement = "tools", action = "浏览期次",
+        subtitle = "按主题首页分组", detail = "查看本机可用期次和当前选期。",
+        keywords = "活动 DLC 历史", onClick = browse,
+    })
 end)

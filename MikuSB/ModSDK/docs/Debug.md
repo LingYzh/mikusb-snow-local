@@ -14,13 +14,13 @@ python modsdk.py debug examples/season_browser examples/hello
 
 `check` 检查清单和语法。`debug` 才会执行入口，依照命令行中的目录顺序显示已注册的菜单。
 
-在终端每次输入一个操作，按回车确认。依次输入 `1`、`1`、`1`，即可从「模组」进入「历期速览」，选「有主题首页」并打开第 36 期。此时应显示「星海回响」和「当前选中：是」。连续三次 `back` 回到「模组」，再输入 `2` 查看第二个示例。
+在终端每次输入一个操作，按回车确认。依次输入 `1`、`1`、`1`，即可从「扩展功能」进入「历期速览」，选「有主题首页」并打开第 36 期。此时应显示「星海回响」和「当前选中：是」。连续三次 `back` 回到「扩展功能」，再输入 `2` 查看第二个示例。
 
 | 操作 | 作用 |
 | --- | --- |
 | `1`、`2` 等正整数 | 选择本页序号。序号从 1 开始，和活动期号无关。 |
-| `back` | 逐级返回。在根菜单返回会离开「模组」，终端会话仍保留。 |
-| `open` | 离开「模组」后重新进入。 |
+| `back` | 逐级返回。在根菜单返回会离开「扩展功能」，终端会话仍保留。 |
+| `open` | 离开「扩展功能」后重新进入。 |
 | `show` | 重画当前页，不执行回调，也不重读活动快照。 |
 | `reset` | 模拟重登，卸载现有实例，清除旧页面和回调，在同一个 Lua 环境中按已载入的源码重新初始化。 |
 | `reload` | 重新读取清单、源码和活动样本，开启新的 Lua 环境。编辑文件后用它验证改动。 |
@@ -30,19 +30,19 @@ python modsdk.py debug examples/season_browser examples/hello
 
 ## 回放单机中心
 
-SDK 0.4.1 的目录页可以在终端筛选、浏览和模拟导航。下面的命令加载[单机中心](../mods/solo_center/main.lua)及一个示例模组。想同时查看窗口布局，可以用浏览器打开[交互原型](../ui/solo_center/index.html)。
+SDK 0.6.0 的目录页可以在终端筛选、浏览和模拟导航。下面的命令加载[单机中心](../mods/solo_center/main.lua)及一个示例模组。想同时查看窗口布局，可以用浏览器打开[交互原型](../ui/solo_center/index.html)。
 
 ```powershell
 python modsdk.py debug mods/solo_center examples/hello
 python modsdk.py debug mods/solo_center --steps "1,query 第 ７ 期,1,enter,open,1,group 2,1,enter"
-python modsdk.py debug mods/solo_center examples/hello --steps "1,group 4,query example.hello,1,enter,back,back,back" --json
+python modsdk.py debug mods/solo_center examples/hello --steps "1,group 3,query example.hello,1,enter,back,back,back" --json
 ```
 
 首行命令进入交互调试，输入 `1` 打开单机中心。第二行先模拟进入第 7 期，再模拟打开历期招募。第三行从中心打开“你好，单机玩法”，返回后可检查分类、搜索词与选中项是否保留。
 
 | 目录内操作 | 结果 |
 | --- | --- |
-| `group 1` 至 `group 4` | 切换到历期 DLC、历期招募、其他玩法或模组，清空原搜索。自定义目录按实际分类序号操作。 |
+| `group 序号` | 前三栏是历期 DLC、历期招募和其他玩法，自定义栏紧随其后。「模组」始终在最后。切换分类会清空原搜索。 |
 | `query 星海`、`query 第 ７ 期` | 在当前分类内搜索。忽略大小写与空白，期号按整数精确匹配。最多保留 64 个 Unicode 码点。 |
 | `query` | 清空搜索，恢复原列表。 |
 | `1` 等数字 | 查看当前结果中对应行的详情。此时不会导航。 |
@@ -50,6 +50,16 @@ python modsdk.py debug mods/solo_center examples/hello --steps "1,group 4,query 
 | `back` | 依次离开详情、清空已有搜索、退出目录。 |
 
 模拟游戏导航成功时，调试器记录 `navigate` 事件并离开模组菜单。输入 `open` 可重新进入。模拟始终使用本地样本，不会切换存档中的活动、执行招募或领取奖励。选择其他模组或“关于单机中心”时可以直接逐级返回。
+
+### 验证多个入口和一个管理开关
+
+下面的[活动手册](../examples/custom_tab/main.lua)在「活动工具」中注册两个入口。先选第 5 栏的模组并停用它。自定义栏随即收起，管理栏移动到第 4 栏，仍选中活动手册。重新启用后，第 4 栏重新显示「活动工具」。选第二项可查看活动统计。
+
+```powershell
+python modsdk.py debug mods/solo_center examples/custom_tab --steps "1,group 5,1,enter,1,enter,group 4,2,enter,back,quit"
+```
+
+调试器把开关保存在本次进程中，支持 `reset` 与 `reload`。用 `--json` 可检查两条 `preference` 事件及管理行的 `status`。只有选择功能才会读取样本活动。HTML 导出是静态快照，点开关只展示模拟动作。
 
 ## 用断点查看当前期标记
 

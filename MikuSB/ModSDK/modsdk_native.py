@@ -68,7 +68,8 @@ def _edits(mods: list[core.Mod]) -> list[_Edit]:
     invalidate = "function menu.Invalidate()\n"
     patched = _once(patched, invalidate, "local modRuntime\n\n" + invalidate)
     cleared = "    if not advertised then return end\n"
-    patched = _once(patched, cleared, "    if menu.CloseModCatalog then menu.CloseModCatalog() end\n"
+    patched = _once(patched, cleared, "    if menu.ClearArchiveShortcut then menu.ClearArchiveShortcut() end\n"
+                    "    if menu.CloseModCatalog then menu.CloseModCatalog() end\n"
                     "    if modRuntime then modRuntime:reset() end\n" + cleared)
     open_menu = "function menu.Open()\n"
     if has_center:
@@ -77,6 +78,8 @@ def _edits(mods: list[core.Mod]) -> list[_Edit]:
         patched += "\n" + _fragment("center_entry") + "\n" + _fragment("lobby")
     else:
         patched = _once(patched, open_menu, host + "\n" + open_menu)
+    if "game.movies" in capabilities:
+        patched += "\n" + _fragment("riki_entry")
     choose = '    menu.Choose("单机玩法 · 选择后点确定", rows, function(_, row)'
     patched = _once(patched, choose, '    local ok, reason = pcall(appendMods, rows)\n'
                     '    if not ok then modHost.log("error", "native", reason) end\n'

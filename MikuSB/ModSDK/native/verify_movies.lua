@@ -114,6 +114,7 @@ function replay.prepare()
     local read=pref.GetString
     pref.GetString=function(k,default)
         if k:match("_WidgetMusic_main$") then return music.choice or "" end
+        if k:match("_WidgetMusic_rikimain$") then return music.archive or "" end
         if read then return read(k,default) end
         return default
     end
@@ -199,14 +200,14 @@ function replay.run(context,current,find,tap,text,field,search,closed)
         UE4.UWidgetLayoutLibrary.GetViewportSize=viewport
     end
     local function library()
-        tap(0,234)
-        text("CG 鉴赏")
-        tap(950,214)
-        text("打开片库")
-        tap(1284)
+        tap(0,406)
         text("角色影片    35 部")
         assert(current()==screen and find("button",332,214,398))
     end
+    tap(0,234)
+    text("打开卡池目录")
+    assert(not find("button",950,214))
+    field():SetText("常驻")
     library()
     local function pictures(inset)
         local total=0
@@ -471,29 +472,56 @@ function replay.run(context,current,find,tap,text,field,search,closed)
     pictures(0)
     assert(not find("text",342,232))
     tap(36,790)
-    text("打开片库")
-    tap(0,406)
-    field():SetText("模组管理")
-    tap(1284)
-    text("模组管理")
+    text("打开卡池目录")
+    search("常驻")
+    tap(0,492)
+    text("模组    2 项")
     tap(950,214)
     text("停用模组")
+    text("单机中心 › CG 鉴赏")
+    local editor=field()
+    editor:SetText("snow.cg")
     tap(1284)
+    assert(field()==editor and current()==screen)
+    search("snow.cg")
+    text("已停用")
     text("启用模组")
+    assert(not find("button",0,492))
     assert(not Gacha.LocalMovies.poolEnabled())
-    tap(36,790)
+    -- A host may still read earlier preferences when writes are unavailable.
+    tap(1498,32)
+    closed()
+    loaded = {} -- One native surface per kind per Screen lifetime.
+    local savePreference = UE4.UUserSetting.SetBool
+    UE4.UUserSetting.SetBool = nil
+    click(context.main.BtnSurvey)
+    frame()
     tap(0,234)
     assert(not find("button",950,214))
+    text("打开卡池目录")
     tap(0,406)
-    field():SetText("模组管理")
+    tap(950,214)
+    text("已停用")
+    text("查看信息")
     tap(1284)
+    text("当前环境只支持查看模组信息")
+    assert(#writes==1 and not Gacha.LocalMovies.poolEnabled())
+    tap(1498,32)
+    closed()
+    assert(not next(loaded))
+    UE4.UUserSetting.SetBool = savePreference
+    click(context.main.BtnSurvey)
+    frame()
+    screen = current()
+    tap(0,406)
     tap(950,214)
     tap(1284)
     text("停用模组")
     assert(Gacha.LocalMovies.poolEnabled() and #writes==2 and writes[1]==false and writes[2]==true)
-    tap(36,790)
     library()
+    local beforeReopen = #events
     tap(1284)
+    assert(#events == beforeReopen+1 and events[#events].player.playing)
     assert(replay.weaponClosed and replay.weaponClosed>=32)
     local last=events[#events]
     local closing=music.selected
@@ -503,5 +531,8 @@ function replay.run(context,current,find,tap,text,field,search,closed)
     assert(not last.player.playing and not last.player.OnEndReached.fn and replay.sound==3040)
     checkMusic(false,closing+1)
     closed()
+    archiveReplay(context,current,find,tap,text,field,closed,settings,music,events,checkMusic,
+        function() loaded = {} end)
+    assert(#writes==2 and not next(voices))
 end
 return replay

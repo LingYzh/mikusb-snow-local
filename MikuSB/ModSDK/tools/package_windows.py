@@ -23,7 +23,7 @@ KIT = f"SnowModSDK-{VERSION}-win-x64"
 SDK_FILES = (
     "README.md", ".luarc.json", "ModSDK.code-workspace", "requirements.txt", "runtime.lua",
     "modsdk.py", "modsdk_core.py", "modsdk_native.py", "modsdk_debug.py", "modsdk_preview.py", "modsdk_routes.py",
-    "modsdk_movies.py", "native/movies.json", "native/scenes.json", "native/verify_movies.lua",
+    "modsdk_movies.py", "native/movies.json", "native/scenes.json", "native/verify_movies.lua", "native/verify_riki.lua",
     "mods/cg_gallery/main.lua", "mods/cg_gallery/manifest.json",
     "schema/manifest.schema.json", "types/SnowSDK.lua",
     "native/verify_client.py", "native/verify_widgets.lua", "native/verify_center.py", "native/verify_center_widgets.lua",
@@ -53,7 +53,7 @@ def collect(python_zip: Path, libs: Path):
         files["Runtime/" + name] = content
     for name in SDK_FILES:
         files["ModSDK/" + name] = (SDK / name).read_bytes()
-    for template in ("hello", "season_browser"):
+    for template in ("hello", "season_browser", "custom_tab"):
         for name in ("main.lua", "manifest.json"):
             rel = f"examples/{template}/{name}"
             files["ModSDK/" + rel] = (SDK / rel).read_bytes()
@@ -87,13 +87,16 @@ def collect(python_zip: Path, libs: Path):
     files["START-HERE.md"] = (
         f"# Lua Mod SDK {VERSION} · Windows x64\n\n"
         "先解压整个目录，双击 Center.cmd，输入 1 进入单机中心的离线调试菜单。"
-        "输入 group 2、2、enter 打开 CG 鉴赏。调试器仅模拟播放，完整流程见 [影片和模组开关](ModSDK/docs/Movies.md)。"
+        "输入 group 4 直接打开 CG 鉴赏。调试器仅模拟播放，完整流程见 [影片和模组开关](ModSDK/docs/Movies.md)。"
+        "回到中心输入 group 5 管理启停。要体验一个模组提供两个独立功能，请看[自定义分类](ModSDK/examples/custom_tab/main.lua)。"
         "也可以双击 Demo.cmd，在终端依次输入 1、1、1 查看示例活动。"
         "输入 back 返回，quit 退出。示例使用合成的离线数据。\n\n"
         "用 VS Code 打开 [ModSDK.code-workspace](ModSDK/ModSDK.code-workspace)。"
         "在 ModSDK 目录的 PowerShell 中运行下列命令。\n\n"
         "~~~powershell\n.\\modsdk.cmd doctor\n.\\modsdk.cmd new my.first --name 我的菜单\n"
-        ".\\modsdk.cmd debug my.first\n~~~\n\n"
+        ".\\modsdk.cmd debug my.first\n"
+        ".\\modsdk.cmd new my.tools --template custom_tab --name 我的工具\n"
+        ".\\modsdk.cmd debug mods/solo_center my.tools\n~~~\n\n"
         "文档中的 python modsdk.py 可替换为 .\\modsdk.cmd。"
         "见[单机中心](ModSDK/docs/Center.md)、[完整指南](ModSDK/README.md)、[中文 API](ModSDK/docs/API.md)和[调试指南](ModSDK/docs/Debug.md)。\n\n"
         "工具不会自动安装到游戏目录。调试时只运行信任的本地脚本。保留三个同级文件夹，"

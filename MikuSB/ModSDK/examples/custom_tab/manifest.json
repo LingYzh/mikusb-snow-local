@@ -1,0 +1,8 @@
+{
+  "id": "example.custom_tab",
+  "name": "活动手册",
+  "version": "1.0.0",
+  "api": 1,
+  "entry": "main.lua",
+  "capabilities": ["ui.menu", "game.activities"]
+}

@@ -99,6 +99,7 @@ class EditorTests(unittest.TestCase):
         data = read_json(ROOT / HELLO / "manifest.json")
         validator.validate(data)
         validator.validate(read_json(ROOT / SEASONS / "manifest.json"))
+        validator.validate(read_json(ROOT / "examples/custom_tab/manifest.json"))
         validator.validate(dict(data, name="🌙" * 48, entry="src/Sub-dir/menu_1.lua"))
         for field, values in {
             "id": ["a..b", "9x", "a" * 65, "a\n"],

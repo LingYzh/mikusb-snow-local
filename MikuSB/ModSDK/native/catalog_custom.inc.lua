@@ -59,6 +59,9 @@ local function mountCustomCatalog(view, page)
     local function changeGroup(index)
         if page.nav then return close(false,index) end
         if page.article then return end
+        if page.groups[index].direct then
+            return view.dispatch({direct=index,group=group,index=selected,query=query})
+        end
         if reading then leaveReader() end
         if group ~= index then
             group = index
@@ -126,7 +129,7 @@ local function mountCustomCatalog(view, page)
             if cat then
                 tab.name(cat.short or shorten(cat.label,8))
                 if selectedTab == i then tab.style("344A65","FFFFFF","344A65")
-                else tab.style("1D2C41","CFD9E6","2C405A") end
+                else tab.style("1D2C41","CFD9E6") end
             end
         end
         stripe.show(selectedTab > 0 and selectedTab <= tabCount)
@@ -205,14 +208,21 @@ local function mountCustomCatalog(view, page)
         enter.style("5055D6","FFFFFF","4246C6")
     end
     local cells = {}
+    local function highlight(cell, on)
+        if on then cell.style("5055D6","FFFFFF","4246C6")
+        else cell.style("DFE5EE","20314A","CFD9E6") end
+        stampStyle(cell,on)
+        if cell.status and cell.status.requested then
+            cell.status.set(cell.stateText,on and "FFFFFF" or cell.stateText=="已启用" and "126452" or "475771")
+        end
+    end
     local function selectItem(pos)
         local i = matches[offset+pos]
         if not i then return end
         local old = view.focus
-        if old and old ~= pos then cells[old].style("DFE5EE","20314A","CFD9E6"); stampStyle(cells[old],false) end
+        if old and old ~= pos then highlight(cells[old],false) end
         view.focus, selected = pos, i
-        cells[pos].style("5055D6","FFFFFF","4246C6")
-        stampStyle(cells[pos],true)
+        highlight(cells[pos],true)
         describe()
     end
     local function getCell(pos)
@@ -242,8 +252,13 @@ local function mountCustomCatalog(view, page)
             local cell = getCell(pos)
             local x, y = 332+col*(w+14),214+line*(h+14)
             local inset = movieCard(kit,cell,row.movie,x,y)
-            cell.place(x,y,w,h,inset or 0)
-            stampStyle(cell,false)
+            if row.status then
+                cell.status = cell.status or kit.label(x,y,120,34,22,"475771",true,5)
+                kit.move(cell.status,x+w-136,y+(h-34)/2,120,34)
+                cell.stateText = row.status
+            end
+            if cell.status then cell.status.show(row.status ~= nil) end
+            cell.place(x,y,w,h,inset or 0,row.status and 144 or 0)
             local label = row.short or row.label
             if row.current then
                 label = shorten(label,5) .. " · 当前"
@@ -252,12 +267,15 @@ local function mountCustomCatalog(view, page)
             elseif cols < 6 and row.short then
                 label = row.short .. "    " .. row.label:gsub("^第%s*%d+%s*期%s*·%s*","")
             end
-            cell.name(shorten(label, library and 11 or cols == 6 and (row.current and 10 or 7) or cols == 2 and 22 or 44))
-            cell.style("DFE5EE","20314A","CFD9E6")
+            local limit = row.status and (cols == 2 and 17 or 40)
+                or library and 11 or cols == 6 and (row.current and 10 or 7) or cols == 2 and 22 or 44
+            cell.name(shorten(label,limit))
+            highlight(cell,false)
             cell.show(true)
         end
         for pos=count+1,#cells do
             cells[pos].show(false)
+            if cells[pos].status then cells[pos].status.show(false) end
             if cells[pos].art or cells[pos].stamp then movieCard(kit,cells[pos]) end
         end
         local bottom = count == 0 and 214 or 214 + math.ceil(count/cols)*(h+14) - 14
@@ -269,7 +287,7 @@ local function mountCustomCatalog(view, page)
     filter = function(value, preferred)
         query, matches, current = value, {}, nil
         local first = section().rows[1]
-        capacity = first and first.movie and 12 or 24
+        capacity = first and first.status and 6 or first and first.movie and 12 or 24
         local key, focus = normalizeFilter(value)
         for i, row in ipairs(section().rows) do
             if row.current then current = i end
@@ -281,7 +299,8 @@ local function mountCustomCatalog(view, page)
         locate.show(current ~= nil)
         local width = current and 826 or 1048
         local seasons = view.seasonAt and view.seasonAt(group,1)
-        search(width,query,page.hint or (first and first.movie and (Gacha.LocalMovies.scene(first.movie) and "搜索片名、期号或场景" or "搜索角色、武器或卡池名称") or seasons and "搜索期号、名称、推荐角色或武器"
+        search(width,query,page.hint or (first and first.status and "搜索模组名称或 ID"
+            or first and first.movie and (Gacha.LocalMovies.scene(first.movie) and "搜索片名、期号或场景" or "搜索角色、武器或卡池名称") or seasons and "搜索期号、名称、推荐角色或武器"
             or current and "搜索期号或名称" or "搜索名称或关键词"))
         erase.place(348+width,122,158,60)
         draw(focus or 1)

@@ -1,7 +1,7 @@
 {
   "id": "snow.center",
   "name": "单机中心",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "entry": "main.lua",
   "capabilities": [

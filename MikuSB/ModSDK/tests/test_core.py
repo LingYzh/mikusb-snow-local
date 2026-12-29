@@ -88,7 +88,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("example.hello/main.lua:2", error)
 
     def test_templates_new_project_editor_and_preview(self):
-        for template in ("hello", "season_browser"):
+        for template in ("hello", "season_browser", "custom_tab"):
             with self.subTest(template=template):
                 folder = self.folder / template
                 self.command("new", folder, "--id", f"custom.{template}", "--name", "我的试验", "--template", template)

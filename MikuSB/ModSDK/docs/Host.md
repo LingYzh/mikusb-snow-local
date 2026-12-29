@@ -61,7 +61,7 @@ session:reset()
 | 调用 | 行为 |
 | --- | --- |
 | `create(host)` | 返回独立运行时。每个宿主使用自己的实例。此时尚未执行 Mod 的入口。 |
-| `session:available()` | 查询是否有能力匹配的候选扩展，不执行作者代码。初始化失败的扩展在本次会话内跳过。 |
+| `session:available(modId?)` | 查询是否有能力匹配的候选扩展，可选传入具体 ID。查询不执行作者代码。初始化失败的扩展在本次会话内跳过。 |
 | `session:open(onBack)` | 首次打开时按顺序初始化可用扩展。返回到宿主时调用无参数的 `onBack`。如果没有可用菜单或初始开窗失败，尝试返回宿主并返回 `false`。 |
 | `session:open(onBack, modId, menuId)` | 直接打开指定扩展的菜单，默认入口是 `main`。扩展或入口不可用时返回 `false`。宿主此时可打开自己的备用菜单。 |
 | `session:resume(group)` | 仅在宿主启用 `host.keepOrigin = true` 且已接受导航时可用。从目标菜单返回原页并恢复查询和选择。可选的 `group` 可切至另一分类，届时清空搜索。每次导航最多恢复一次，重新打开或重置后失效。选期改变时宿主应重新打开，以更新快照。 |
@@ -73,6 +73,14 @@ session:reset()
 
 ## 影片与本机模组管理
 
+中心目录中 `page.groups[n].direct == true` 表示可直接打开该分类的唯一入口。点击时用 `reply({group=g, index=i, query=q, direct=n})` 提交来源栏、原行号和搜索词。即使搜索结果为空也能进入并返回。普通分类和管理栏不能作为直达目标。
+
+图鉴首页通过 `runtime:collect(nil, nil, "riki")` 获取可用的片库快捷入口。取第一项的 `public.modId` 和 `public.id`，点按时使用 `runtime:open(onBack, modId, id, "riki")` 再次核对开关和归属。关闭或停用来源页面时移除快捷入口并结束播放。原生宿主还检查登录会话、当前窗口和引导状态。
+
 声明支持 `game.movies` 的宿主需提供 `host.movies()` 和 `page.kind == "movie"` 的展示逻辑。宿主按当前版本和资源范围再次核对 `page.movie`，退出时调用 `reply(nil)`，关闭中心调用 `reply(nil, true)`。原生播放器由宿主管理。仅需要目录和播放时无需声明 `game.poolMovies`。
 
-`host.canManage()` 表明可否使用内置管理页。`host.isModEnabled(id)` 读取偏好，默认为启用。`host.setEnabled(id, active)` 在用户显式选择开关后写入并返回是否成功。运行时刷新对应的入口，停用时触发卸载。其他扩展只能查阅可用菜单，无法控制此开关。见 [CG 鉴赏与本机开关](Movies.md)。
+`host.canManage()` 表明能否保存本机开关。`host.isModEnabled(id)` 读取偏好，默认为启用。`host.setEnabled(id, active)` 在用户显式选择开关后写入并返回是否成功。运行时读回确认，停用时触发卸载，随后重建入口并保留管理页的搜索和选择。缺少读写能力时仅提供信息查看。只读环境仍应遵守此前保存的停用状态。见 [CG 鉴赏与本机开关](Movies.md)。
+
+只有内置 `snow.center` 可以把最后一个分类标为 `manageMods = true`。运行时按已安装清单生成该栏，包括停用和加载失败的模组。展示行的 `status` 用于状态文字，实际清单、设置和回调由运行时持有。管理选择不会转发到模组。旧版中心仍能用 `SDK.Mod.openManager()` 打开独立管理页。
+
+独立宿主调用 `session:open(onBack)` 时显示「扩展功能」平铺选择器，适合调试任意入口。游戏内调用 `session:open(onBack, "snow.center")` 使用[作者声明的位置](API.md#入口位置与排序)。分类随启停变化，宿主不要用固定序号识别管理页。

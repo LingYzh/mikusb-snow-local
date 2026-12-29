@@ -11,7 +11,7 @@ from typing import Iterable
 
 SDK_ROOT = Path(__file__).resolve().parent
 RUNTIME = SDK_ROOT / "runtime.lua"
-VERSION = "0.4.1"
+VERSION = "0.6.0"
 API_VERSION = 1
 CAPABILITIES = ("ui.menu", "game.activities", "ui.catalog", "game.catalog", "game.navigation", "game.movies", "game.poolMovies")
 FIELDS = {"id", "name", "version", "api", "entry", "capabilities"}

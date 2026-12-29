@@ -8,6 +8,8 @@
 
 用本地浏览器打开 [index.html](index.html)。默认展示居中的原生窗口设计，顶部可切换场景。HTML 供作者离线检查布局与交互，不接入游戏。第 10、36 期的标题、章节、试用和商店名称参照本地数据。剧情、卡池来源、推荐关系、本地编号与道具都是合成样本，不标示历史开放日期。插图是原创矢量示意。主操作只显示模拟结果。
 
+左侧「CG 鉴赏」直接打开片库。[图鉴入口示意](index.html?mode=riki)使用八块占位卡片展示相对位置，实机用原生图鉴首页。点顶部场记板进入同一片库。可在[模组管理](index.html?mode=native&case=mods)停用「CG 鉴赏」，独立栏随开关消失。预览开关只在当前文档内生效，刷新重置。[自定义分类](index.html?mode=native&case=custom)里的「影像工具」展示同一模组的两个功能。停用「摄影助手」后整个分类收起，选中项仍停在管理页。另有[空状态](index.html?mode=native&case=no-mods)。SDK 导出的 HTML 仅包含当次目录快照，实际开关回放请用 debug。
+
 | 入口 | 检查内容 |
 | --- | --- |
 | [原生窗口](index.html?mode=native) | 左侧四个分类，右侧同窗搜索、当前期与 24 项期次，底部显示摘要、条件及独立操作。 |
@@ -27,8 +29,8 @@
 | [单分类列表](index.html?mode=native&case=list) · [长文分页](index.html?mode=native&case=reader) | 从“使用说明”进入同窗白色阅读区，使用页码两侧的按钮翻页。 |
 | [基地进度](index.html?mode=native&case=progress) · [暂无进度](index.html?mode=native&case=progress-empty) | 左下返回菜单，右下“刷新状态”重新读取样例并显示刷新次数。 |
 | [本地回执](index.html?mode=native&case=receipt) · [回执末页](index.html?mode=native&case=receipt-last) | 23 条记录共 3 页，末页只显示剩余 3 条。右下“返回列表”保留原来的选择。 |
-| [招募](index.html?mode=native&group=2) | 单项宽行、卡池说明和上移的摘要。 |
-| [其他玩法](index.html?mode=native&group=3) · [模组](index.html?mode=native&group=4) | 两至六项时使用两列宽按钮。 |
+| [招募](index.html?mode=native&group=2) | 历期招募只展示卡池目录，CG 鉴赏独立成栏。 |
+| [其他玩法](index.html?mode=native&group=3) · [模组](index.html?mode=native&case=mods) | 速览和经典菜单在其他玩法。管理栏每页最多 6 项，状态以文字标注。 |
 | [实时搜索](index.html?mode=native&case=search) | “来信”匹配第 30、2 期。选中结果仍对应原目录条目。 |
 | [多页筛选](index.html?mode=native&case=tools) | 72 项演示数据共三页，从第 2 页检查上一页与下一页。 |
 | [无匹配](index.html?mode=native&case=miss) · [空目录](index.html?mode=native&case=empty) | 没有可选项时禁用主操作，有查询时可以一键清空。 |

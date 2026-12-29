@@ -100,7 +100,7 @@ def main(argv=None):
     create.add_argument("folder", type=Path, help="新工程目录，默认取末级目录名作为 ID 和显示名")
     create.add_argument("--id", help="稳定的扩展 ID，例如 local.demo")
     create.add_argument("--name", help="显示名")
-    create.add_argument("--template", choices=("hello", "season_browser"), default="hello", help="选择示例模板")
+    create.add_argument("--template", choices=("hello", "season_browser", "custom_tab"), default="hello", help="选择示例模板")
     create.set_defaults(run=new)
     verify = commands.add_parser("check", help="检查清单、重复 ID、能力声明和 Lua 语法")
     verify.add_argument("paths", type=Path, nargs="+", metavar="目录")

@@ -41,6 +41,14 @@ class CatalogDebugTests(unittest.TestCase):
         path.write_text(json.dumps({"activities": rows}), encoding="utf-8")
         return path
 
+    def test_direct_gallery_returns_to_filtered_center(self):
+        events = self.replay("1,query 36,group 4,1,enter,back,back,quit", core.SDK_ROOT / "mods/cg_gallery")
+        states = pages(events)
+        self.assertEqual([e["title"] for e in states], ["单机中心"]*2 + ["CG 鉴赏"]*3 + ["单机中心"])
+        self.assertEqual((states[-1]["group"], states[-1]["query"]), (1, "36"))
+        self.assertEqual(len([e for e in events if e.get("kind") == "movie"]), 1)
+        self.assertFalse(navigation(events))
+
     def test_filter_and_back_do_not_request_or_navigate(self):
         events = self.replay("1,query 第 ７ 期,1,show,back,back,back,back")
         states = pages(events)
@@ -56,6 +64,21 @@ class CatalogDebugTests(unittest.TestCase):
         self.assertEqual(sum(e["event"] == "catalog" for e in events), 1)
         self.assertEqual(sum(e["event"] == "destinations" for e in events), 1)
         self.assertEqual(events[-1]["event"], "leave")
+        self.assertFalse(navigation(events))
+
+    def test_custom_tab_and_manager_without_movie_capabilities(self):
+        events = self.replay("1,group 5,1,enter,1,enter,group 4,2,enter,back,back,back",
+                             core.SDK_ROOT / "examples/custom_tab")
+        states = pages(events)
+        self.assertEqual([g["label"] for g in states[0]["groups"]],
+                         ["历期 DLC", "历期招募", "其他玩法", "活动工具", "模组"])
+        off, on = [e for e in events if e["event"] == "preference"]
+        self.assertEqual([(e["mod"], e["enabled"]) for e in (off, on)],
+                         [("example.custom_tab", False), ("example.custom_tab", True)])
+        self.assertEqual(states[3]["groups"][-1]["rows"][0]["status"], "已停用")
+        self.assertEqual((states[3]["group"], states[5]["group"]), (4, 5))
+        self.assertEqual(sum(e["event"] == "activities" for e in events), 1)
+        self.assertTrue(any(e.get("kind") == "detail" and "活动统计" in e["title"] for e in events))
         self.assertFalse(navigation(events))
 
     def test_period_search_returns_original_index_and_simulates_only(self):
@@ -82,7 +105,7 @@ class CatalogDebugTests(unittest.TestCase):
 
     def test_destinations_and_built_in_routes(self):
         for group, keyword, key in [(2, "卡池", "gacha"), (3, "体力", "meal"), (3, "基地", "house"),
-                                    (3, "恢复默认期", "default"), (4, "经典菜单", "legacy")]:
+                                    (3, "恢复默认期", "default"), (3, "经典菜单", "legacy")]:
             with self.subTest(key=key):
                 events = self.replay(f"1,group {group},query {keyword},1,enter")
                 route, = navigation(events)
@@ -91,10 +114,11 @@ class CatalogDebugTests(unittest.TestCase):
                 self.assertEqual(events[-1]["event"], "leave")
 
     def test_open_another_mod_and_restore_snapshot(self):
-        events = self.replay("1,group 4,query ExAmPlE.HELLO,1,enter,back,back,back", HELLO)
+        events = self.replay("1,group 3,query ExAmPlE.HELLO,1,enter,back,back,back", HELLO)
         self.assertTrue(any(e.get("kind") == "detail" and "你好" in e["title"] for e in events))
         restored = pages(events)[-2]
-        self.assertEqual((restored["group"], restored["query"], restored["index"]), (4, "ExAmPlE.HELLO", 1))
+        self.assertEqual((restored["group"], restored["query"]), (3, "ExAmPlE.HELLO"))
+        self.assertEqual(restored["groups"][2]["rows"][restored["index"]-1]["label"], "你好，单机玩法")
         self.assertEqual(sum(e["event"] == "catalog" for e in events), 1)
         self.assertFalse(navigation(events))
 

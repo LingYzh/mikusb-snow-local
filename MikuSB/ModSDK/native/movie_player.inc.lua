@@ -63,10 +63,10 @@ local function makeMoviePlayer(view, kit)
     -- The native lobby selector knows the user's track, scene and skin overrides.
     local music
     local function takeMusic()
-        if music or UI.bDisabledSwitchBGM or not atHome() then return end
+        if music or UI.bDisabledSwitchBGM or not modHost.atSource(view.riki) then return end
         local main = UI.GetTop()
         if not main then return end
-        music = {main=main}
+        music = {owner=main}
         local manager = UE4.UMapManager
         if manager and manager.PauseMusic and manager.ResumeMusic then
             local ok, result = pcall(manager.PauseMusic)
@@ -75,6 +75,13 @@ local function makeMoviePlayer(view, kit)
         modHost.log("info","movies.music",music.paused and "pause" or "capture")
     end
     local function restoreLobby()
+        if view.riki then
+            local cfg = UI.GetConfig("rikimain")
+            if UI.GetWidgetMusic("rikimain") ~= "" or cfg and cfg.Music and cfg.Music ~= "" then
+                UI.PlayMusicByName("rikimain")
+                return "rikimain"
+            end
+        end
         -- The active interaction widget can override the base scene's Wwise state.
         -- Leave its separate ambience component alone and respect the user's track.
         local skin, id = PreviewMain.IsSkinMain()
@@ -97,7 +104,7 @@ local function makeMoviePlayer(view, kit)
             local ok = pcall(UE4.UMapManager.ResumeMusic)
             if not ok then modHost.log("warn","movies.music","resume failed") end
         end
-        if UI.bDisabledSwitchBGM or not atHome() or UI.GetTop() ~= saved.main then
+        if UI.bDisabledSwitchBGM or not modHost.atSource(view.riki) or UI.GetTop() ~= saved.owner then
             modHost.log("info","movies.music","released")
             return
         end

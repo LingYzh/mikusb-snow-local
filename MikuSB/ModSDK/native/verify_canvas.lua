@@ -11,7 +11,7 @@ local function remove(widget)
     widget.parent = nil
 end
 
-local function rootFor(screen)
+local function rootFor(screen,header)
     local root = ctrl()
     -- The stock card can paint outside the replacement. Hiding only the
     -- named buttons or scroll area leaves their ancestors and siblings intact.
@@ -49,9 +49,10 @@ local function rootFor(screen)
         widget.parent = self
         local slot = {}
         function slot:SetAnchors(a)
-            assert(a.Minimum.X == .5 and a.Minimum.Y == .5 and a.Maximum.X == .5 and a.Maximum.Y == .5)
+            local anchor = header and 0 or .5
+            assert(a.Minimum.X == .5 and a.Minimum.Y == anchor and a.Maximum.X == .5 and a.Maximum.Y == anchor)
         end
-        function slot:SetPosition(v) widget.x, widget.y = v.X + 800, v.Y + 448 end
+        function slot:SetPosition(v) widget.x, widget.y = v.X + 800, v.Y + (header and 0 or 448) end
         function slot:SetSize(v) widget.w, widget.h = v.X, v.Y end
         function slot:SetZOrder(z) widget.z = z end
         widget.Slot = slot
@@ -60,6 +61,7 @@ local function rootFor(screen)
     return root
 end
 
+replay.rootFor = rootFor
 function replay.prepare(failAfterMount)
     UE4.UButton, UE4.UImage, UE4.UTextBlock = "button", "image", "text"
     UE4.FAnchors = function() return {} end
@@ -75,7 +77,7 @@ function replay.prepare(failAfterMount)
         GetViewportScale=function() return 1 end,
     }
     function NewObject(kind, screen)
-        assert(screen == UI.GetUI("Screen"))
+        assert(screen == UI.GetUI("Screen") or screen == UI.GetUI("RikiMain"))
         if failAfterMount and kind == "image" then
             local root = screen.WidgetTree.RootWidget
             if #root.children > #root.stock then
@@ -150,7 +152,7 @@ function replay.run(context)
     end
     local function current()
         local w = assert(UI.GetUI("Screen"), "未显示自绘窗口")
-        assert(w == main:GetTopChild())
+        assert(w == UI.GetTop():GetTopChild())
         local root = w.WidgetTree.RootWidget
         for _, stock in ipairs(root.stock) do
             assert(stock.parent ~= root or not stock.visible, "原生背景或白卡片仍在自绘窗口下方")
@@ -678,8 +680,10 @@ function replay.run(context)
     local function browse(filtered)
         local shell = open()
         local input = field()
-        tap(0,406)
+        tap(0,320)
+        input:SetText("历期速览")
         text("历期速览")
+        text("浏览期次")
         tap(1284)
         checkGeometry()
         assert(current()==shell and field()==input)
@@ -715,15 +719,23 @@ function replay.run(context)
     tap(36,790)
     text("无主题首页")
     context.back(true)
-    text("打开模组")
+    text("浏览期次")
+    searchValue("历期速览")
     text("历期速览")
-    tap(950,214)
+    field():SetText("关于单机中心")
     text("查看说明")
     tap(1284)
     reader("关于单机中心")
     reader("Lua Mod SDK")
     tap(36,790)
     text("查看说明")
+    tap(0,406)
+    text("查看信息")
+    text("其他玩法 › 历期速览")
+    tap(1284)
+    reader("当前环境只支持查看模组信息")
+    tap(36,790)
+    text("查看信息")
     tap(36,790)
     closed()
     browse()

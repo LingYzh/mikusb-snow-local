@@ -274,6 +274,40 @@ class Canvas(unittest.TestCase):
             assert(hit(1300,606) and state().result.group==15)
         """)
 
+    def test_management_badges_reuse_slots_without_bleeding_into_feature_pages(self):
+        self.replay("""
+            assert(open(24))
+            local rows = {}
+            for i=1,13 do
+                rows[i]={label="我的模组 "..i, status=i%2==0 and "已停用" or "已启用",
+                    subtitle="本机安装", keywords="sample."..i, detail="活动工具 › 总览", action="管理"}
+            end
+            local menu = {title="单机中心", group=2, index=1, query="", groups={
+                {label="活动工具",rows={{label="总览",detail="原始数据",action="查看"}}},
+                {label="模组",rows=rows}
+            }}
+            state().show(menu)
+            assert(contains("1 / 3") and contains("已启用") and contains("已停用"))
+            geometry()
+            local size=count()
+            for i=1,40 do
+                assert(hit(1380,60) and contains("2 / 3"))
+                assert(hit(1380,60) and contains("3 / 3") and not contains("已停用"))
+                geometry()
+                assert(hit(100,160) and not contains("已启用") and not contains("已停用"))
+                assert(contains("原始数据") and not contains("3 / 3"))
+                assert(hit(100,250) and contains("1 / 3"))
+                search("sample.13")
+                assert(contains("我的模组 13") and not contains("已停用"))
+                search("")
+                assert(count()==size and not state().result)
+            end
+            menu.group,menu.index,menu.query=2,12,"sample.1"
+            state().show(menu)
+            assert(inputValue()=="sample.1" and hit(1310,780))
+            assert(state().result.index==12 and state().result.group==2)
+        """)
+
     def test_reader_pages_preserve_unicode_and_original_query(self):
         self.replay("""
             local long = string.rep("测试内容🚀甲乙丙丁",190) .. "终点"

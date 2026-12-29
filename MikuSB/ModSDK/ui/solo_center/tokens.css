@@ -55,6 +55,9 @@
   --screen-on: #5055d6;
   --screen-cancel: #2c405a;
   --screen-accept: var(--screen-on);
+  --mod-enabled: #126452;
+  --mod-inactive: #475771;
+  --mod-status: 22em;
   --screen-focus: #3f58d8;
   --screen-dark-field: #243a55;
   --screen-dark-hint: #d2dfee;
@@ -77,6 +80,12 @@
   --entry-glint: #80e8ff;
   --entry-hover: #377de4;
   --entry-pressed: #264eac;
+  --riki-entry: #223859;
+  --riki-hover: #315583;
+  --riki-edge: #7addf3;
+  --riki-width: 212em;
+  --riki-height: 60em;
+  --riki-top: 26em;
   --reader-tab: #dfe5ee;
   --reader-active: #5055d6;
   --reader-card: #eef2f7;

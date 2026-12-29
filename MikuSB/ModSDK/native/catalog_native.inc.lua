@@ -59,7 +59,7 @@ local function bindCanvas(view, reply)
     end
     local function transition(fn, ...)
         if catalogInstance ~= view then return end
-        if not atHome() or UI.GetUI("Screen") ~= screen or UI.IsOpen("MessageBox") or UI.IsOpen("Edit") then
+        if not modHost.atSource(view.riki) or UI.GetUI("Screen") ~= screen or UI.IsOpen("MessageBox") or UI.IsOpen("Edit") then
             return menu.CloseModCatalog()
         end
         view.swapping = true
@@ -235,7 +235,7 @@ function modHost.presentCatalog(page, reply, seasonAt)
         return view.screen
     end
     if page.simple then return nativeCatalog(page, reply) end
-    local view = {seasonAt=seasonAt}
+    local view = {seasonAt=seasonAt, riki=modHost.riki}
     local function picked(group)
         if catalogInstance == view then catalogInstance = nil end
         if view.result then return reply(view.result) end
@@ -246,15 +246,31 @@ function modHost.presentCatalog(page, reply, seasonAt)
         if catalogInstance == view then catalogInstance = nil end
         reply(nil,view.exitAll,view.jump)
     end
-    local screen = chooseScreen(page.title, page.groups, picked, back)
+    local screen
+    if view.riki then
+        -- This is a gallery-only child of the archive. Don't relax the lobby
+        -- guard on the regular game and local server menus.
+        if modHost.noCanvas == login then return false end
+        page.backLabel = "返回图鉴"
+        screen = UI.Open("Screen", {tbSort={rule=1,sDesc=page.title,tbRule={{page.title,1}}}},
+            {tbSort={0,false}}, back, back)
+    else
+        screen = chooseScreen(page.title, page.groups, picked, back)
+    end
     if not screen then return false end
     view.screen, catalogInstance = screen, view
     if not page.list and (not screen.AddTab or not screen.tbList or not screen.tbList[1].UI.ManualSet) then
+        if view.riki then
+            screen.FunCancel, screen.FunClose = nil, nil
+            menu.CloseModCatalog()
+            return false
+        end
         page.simple = true
         return true
     end
     view.active = function()
         return not view.locked and catalogInstance == view and menu.Ready() and UI.GetUI("Screen") == screen
+            and (not view.riki or modHost.atSource(view.riki))
             and not UI.IsOpen("Edit") and not UI.IsOpen("MessageBox") and not UI.IsOpen("ItemInfo")
             and not UI.IsOpen("Gacha") and not (UI.tbLoadingQueue and UI.tbLoadingQueue.gacha)
     end
@@ -273,6 +289,11 @@ function modHost.presentCatalog(page, reply, seasonAt)
             view.canvas = nil
         end
         if not built then modHost.log("warn", "center.canvas", tostring(custom)) end
+        if view.riki then
+            screen.FunCancel, screen.FunClose = nil, nil
+            menu.CloseModCatalog()
+            return false
+        end
         modHost.noCanvas = login
     end
     if page.list then

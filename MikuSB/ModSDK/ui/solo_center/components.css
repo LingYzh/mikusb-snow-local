@@ -222,13 +222,13 @@ kbd { color: inherit; font: 13px var(--numbers); display: inline-flex; justify-c
 .screen-brand { margin: 39em 0 57em 38em; height: 52em; display: flex; align-items: center; gap: 20em; color: white; }
 .screen-brand .entry-grid { position: static; flex: none; }
 .screen-brand strong { font: 600 34em/1.2 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: .3em; }
-.screen-groups { display: grid; grid-template-columns: minmax(0,1fr); gap: 10em; }
+.screen-groups { display: grid; grid-template-columns: minmax(0,1fr); gap: 10em; max-height: 592em; overflow-y: auto; }
 .screen-groups button {
   height: 76em; color: var(--screen-label); padding-left: 38em; justify-content: flex-start;
-  border-left: 5em solid transparent;
+  border-left: 5em solid transparent; transition: color var(--ease);
 }
 .screen-groups button:focus { outline-offset: -4px; }
-.screen-groups button:hover { background: var(--screen-cancel); }
+.screen-groups button:hover { color: white; }
 .screen-groups [aria-pressed=true] {
   background: var(--screen-rail-active); color: white; border-left-color: var(--screen-stripe);
 }
@@ -296,6 +296,10 @@ kbd { color: inherit; font: 13px var(--numbers); display: inline-flex; justify-c
 .screen-results.is-single { grid-template-columns: 1fr; }
 .screen-results.is-single .screen-result { height: 110em; }
 .screen-results.is-single .screen-result small { font-size: 24em; }
+.screen-results.is-list .mod-choice b { flex: 0 1 auto; }
+.screen-results.is-list .mod-choice small { flex: none; font-size: var(--mod-status); }
+.mod-choice[aria-pressed=false] small.enabled { color: var(--mod-enabled); }
+.mod-choice[aria-pressed=false] small.inactive { color: var(--mod-inactive); }
 .screen-main.is-sparse .screen-summary { height: auto; min-height: 286em; }
 .screen-results:empty + .screen-summary { margin-top: 0; }
 .screen-main .screen-summary.is-reader { position: relative; margin-top: 0; height: auto; min-height: 0; flex: 1; overflow: auto; }
@@ -405,6 +409,21 @@ kbd { color: inherit; font: 13px var(--numbers); display: inline-flex; justify-c
 .entry-grid i:nth-child(2) { margin-top: -1em; }
 .lobby-entry b { white-space: nowrap; font: 600 23em/1 var(--font); }
 .lobby-entry:hover { --strip: var(--entry-hover); }
+.riki-entry {
+  width: var(--riki-width); height: var(--riki-height); border: 0;
+  border-left: 4em solid var(--riki-edge); color: white; background: var(--riki-entry);
+  display: inline-flex; align-items: center; justify-content: center; gap: 18em;
+  padding: 0; font-size: inherit; cursor: pointer;
+}
+.riki-entry:hover, .riki-entry:focus-visible { background: var(--riki-hover); }
+.riki-entry b { font: 500 26em/1 var(--font); }
+.riki-entry i { position: relative; width: 30em; height: 24em; pointer-events: none; }
+.riki-entry i::before, .riki-entry i::after, .riki-entry i span {
+  content: ""; position: absolute; left: 0; right: 0; background: white;
+}
+.riki-entry i::before { top: 0; height: 6em; transform: rotate(-12deg); transform-origin: bottom left; }
+.riki-entry i::after { bottom: 0; height: 15em; }
+.riki-entry i span { z-index: 1; top: 13em; left: 5em; width: 12em; height: 3em; background: var(--riki-entry); }
 .lobby-entry:active, .lobby-entry.is-pressed { --strip: var(--entry-pressed); opacity: 1; }
 .lobby-entry:focus:not(:focus-visible) { outline: none; }
 

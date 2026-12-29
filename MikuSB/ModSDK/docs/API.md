@@ -1,6 +1,6 @@
-# Lua 扩展 API · v0.4.1
+# Lua 扩展 API · v0.6.0
 
-SDK 用 Lua 5.3 编写。0.4.1 保留 API 1，支持[可搜索目录、跨模组入口和本机导航](#可搜索的分类目录)。旧版只用菜单和活动快照的 Mod 仍能加载。下面的命令都在 `ModSDK` 目录运行，环境准备见 [README](../README.md)。
+SDK 用 Lua 5.3 编写。0.6.0 保留 API 1，支持[可搜索目录、跨模组入口和本机导航](#可搜索的分类目录)。旧版只用菜单和活动快照的 Mod 仍能加载。下面的命令都在 `ModSDK` 目录运行，环境准备见 [README](../README.md)。
 
 ## 从一个入口开始
 
@@ -83,7 +83,7 @@ python modsdk.py debug examples/hello --steps "1,back,quit"
 | `id` | 全局唯一，1–64 个字符。以小写英文字母开头，后接小写英文字母或数字，段间可用单个 `.`、`_` 或 `-`。例如 `author.seasons_2`。 |
 | `name` | 单行显示名，1–48 个 Unicode 码点。首尾不能有空白，禁止控制字符及行、段分隔符。 |
 | `version` | 扩展自己的版本号，三段十进制数字，如 `0.2.10`。单段只有 `0` 可以零开头。 |
-| `api` | 整数 `1`，与 `SDK.apiVersion` 对应。`SDK.version` 是 SDK 的发布版本 `"0.4.1"`。 |
+| `api` | 整数 `1`，与 `SDK.apiVersion` 对应。`SDK.version` 是 SDK 的发布版本 `"0.6.0"`。 |
 | `entry` | 清单目录下的相对路径，最多 160 个字符，以小写 `.lua` 结尾。除扩展名外，各段只用英文字母、数字、`_`、`-`，目录用 `/` 分隔，如 `src/menu.lua`。 |
 | `capabilities` | 不重复的字符串数组。必须声明 `ui.menu`，其余按需声明 `game.activities`、`ui.catalog`、`game.catalog`、`game.navigation`、`game.movies` 和 `game.poolMovies`。 |
 
@@ -118,6 +118,42 @@ python modsdk.py debug examples/hello --steps "1,back,quit"
 | `title` | `string` | 非空单行，最多 128 个码点。 |
 | `short` | `string`，可选 | 紧凑按钮上的短名，非空单行，最多 7 个码点。 |
 | `onClick` | `function()` | 点击入口执行。 |
+
+### 入口位置与排序
+
+从 SDK 0.5.0 起，模组可以在 `addMenu` 里指定自己在单机中心的位置。每个入口单独声明。只需原有的 `ui.menu` 能力，旧模组省略位置时归入「其他玩法」。
+
+| 可选字段 | 用法 |
+| --- | --- |
+| `placement` | `"dlc"` 加到历期 DLC 的期次之后，`"recruit"` 加到历期招募，`"tools"` 加到其他玩法，`"tab"` 使用自定义分类。 |
+| `tab` | 自定义分类的名称，单行 1–7 字。单独填它就表示 `placement="tab"`。不能与前三种位置同时指定，也不能使用内置分类名、「模组」或「模组管理」。 |
+| `direct` | 自 0.6.0 起可给自定义分类传布尔值。设为 `true` 且该栏只有一个可用入口时，点分类直接执行入口。多个入口共用同名分类时先显示列表。 |
+| `shortcut` | 自 0.6.0 起可选 `"riki"`，在游戏图鉴首页增加同一片库的快捷入口。需要 `ui.catalog` 和 `game.movies`，每个模组至多声明一次。 |
+| `order` | −999 到 999 之间的整数，默认 0。扩展入口按数值从小到大排列，相同值按加载和注册顺序排列。内置入口保持原顺序。 |
+| `subtitle`、`detail` | 摘要和说明，分别最多 128 和 2048 字。只有说明可以换行。 |
+| `keywords` | 额外搜索词，最多 896 字。中心自动索引标题、短名、模组名称和 ID。 |
+| `action` | 操作按钮文字，最多 16 字。建议不超过 8 字，原生画布会省略过长的文字。 |
+
+以下代码可以接在 `local mod = SDK.Mod.register()` 之后。使用同一个 `tab` 名称会汇入同一分类。分类按排序后第一次出现的位置排在「其他玩法」与「模组」之间。最后一个入口停用时分类会自动收起。
+
+[CG 鉴赏](../mods/cg_gallery/main.lua)用 `tab=gallery.name, direct=true, shortcut="riki"` 同时声明两处入口。图鉴只有一个快捷位，由按加载顺序第一个可用的声明占用。其他模组仍可通过自己的中心入口打开。图鉴只提供片库浏览和播放所需的能力，不能从这里触发招募或切期。
+
+```lua
+mod:onReady(function()
+    SDK.UI.addMenu({
+        id = "notes", title = "观影笔记", tab = "影音工具", order = 10,
+        subtitle = "观看提示", keywords = "过场 影片", action = "阅读笔记",
+        detail = "查看本机片库的浏览方法。",
+        onClick = function()
+            SDK.UI.showDetail("观影笔记", "启用 CG 鉴赏后，在单机中心或图鉴首页打开片库。")
+        end,
+    })
+end)
+```
+
+要把这个入口放在招募页，将 `tab = "影音工具"` 换成 `placement = "recruit"`。同一模组可以多次调用 `addMenu`，每次指定不同的 `id`，共用管理开关。[活动手册](../examples/custom_tab/main.lua)演示两个入口，[CG 鉴赏](../mods/cg_gallery/main.lua)演示内置分类。入口访问能力与之前一致，位置声明不会获得操作游戏其他控件的权限。
+
+只有 `debug`、`preview` 和宿主加载时才执行 `onReady` 并验证这些字段。位置错误会让当前模组加载失败，之前注册的入口也不会发布。可在「模组」查看状态，再到日志查看字段错误。使用 `check` 只检查清单和语法。
 
 ### SDK.UI.showList(title, rows[, onPick])
 
@@ -217,7 +253,7 @@ end)
 | `SDK.Game.getMovies("scene")` | `game.movies` | 返回当前可见过场。`kind` 为 `scene`，另有 `collection`、`seconds`、`caption`、`keywords` 和 `sound`。没有卡池字段。 |
 | `SDK.Game.getMovies("all")` | `game.movies` | 按卡池和过场的顺序返回两类快照。`pair` 仅在两版都可播放时给出。 |
 | `SDK.Game.playMovie(id)` | `game.movies` | 在用户选择后按原始编号打开鉴赏页。[示例和卡池展示开关](Movies.md) |
-| `SDK.Mod.getMenus()` | `ui.catalog` | 返回其他可用 Mod 的入口副本，每行含 `modId`、`name`、`version`、`id`、`title`，还可含 `short`。一份 Mod 可以有多行。 |
+| `SDK.Mod.getMenus()` | `ui.catalog` | 返回其他可用 Mod 的入口副本，每行含 `modId`、`name`、`version`、`id`、`title`、`placement`、`order` 及作者填写的展示字段。每个入口一行，不带回调。 |
 | `SDK.UI.openMenu(modId, menuId)` | `ui.catalog` | 在选择回调中打开其他已注册入口。用 `getMenus()` 返回的 `modId` 和 `id`。不能循环打开当前返回路径上的 Mod。 |
 
 | 保留操作 | 游戏内行为 |

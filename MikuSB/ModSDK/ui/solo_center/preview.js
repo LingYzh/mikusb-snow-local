@@ -8,7 +8,7 @@
   fixture.value = params.get("case") || "default";
   if (!fixture.value) fixture.value = "default";
   const sample = fixture.value;
-  fixture.hidden = mode === "entry" || mode === "kit";
+  fixture.hidden = ["entry","kit","riki"].includes(mode);
   const link = (target, data = sample) => `?mode=${target}&case=${data}`;
   document.querySelectorAll(".preview-bar a").forEach(a => {
     const target = new URL(a.href).searchParams.get("mode");
@@ -48,10 +48,7 @@
       ]},
       { label: "其他玩法", rows: ["体力补给","基地总览","通行证","补签","棋盘任务","世界首领"].map(label =>
         ({label, subtitle: "本机玩法", detail: "登录后在大厅打开。具体要求和当前进度请在原菜单中查看。", action: "打开"})) },
-      { label: "模组", rows: [
-        {label: "历期速览", subtitle: "只读浏览", detail: "需启用历期数据能力。按有无主题页查看活动和当前期次。", action: "打开模组"},
-        {label: "你好，单机玩法", short: "你好", subtitle: "菜单示例", detail: "需启用菜单能力。展示一个最小的列表与详情示例。", action: "打开模组"}
-      ]}
+      {label: "模组", placeholder:"搜索模组名称或 ID", empty:"没有可管理的模组", rows:[]}
     ]
   };
   // 只有作者样例含模拟子页。导出工具保留 Mod 提供的首个目录快照。
@@ -261,6 +258,42 @@
     page.groups = [{label:"常用功能", placeholder:"搜索名称", rows}];
     page.previewReader = sample === "reader";
   }
+  // 作者原型以同一份开关状态更新侧栏、功能入口和管理信息。导出的静态快照不会携带模拟回调。
+  if (page.groups.length === 4) {
+    const [dlc,recruit,tools,manager] = page.groups;
+    const gallery = {label:"CG 鉴赏", rows:[], launch:() => location.href="movies.html?from=center"};
+    const sets = [
+      {label:"历期速览", id:"example.season_browser", version:"1.1.0", group:tools, enabled:true,
+        rows:[{label:"历期速览", action:"浏览期次", subtitle:"按主题首页分组", detail:"查看本机可用期次和当前选期。"}]},
+      {label:"CG 鉴赏", id:"snow.cg_gallery", version:"1.3.0", group:gallery, enabled:true,
+        rows:[{label:"CG 鉴赏", action:"打开片库", subtitle:"角色与武器影片 · 剧情过场 · 版本对照", detail:"在单机中心或游戏图鉴首页打开片库。"}]}
+    ];
+    const extra = {label:"影像工具", rows:[]};
+    if (sample === "custom") sets.push({label:"摄影助手", id:"demo.photo", version:"1.0.0", group:extra, enabled:true,
+      rows:["镜头预设","构图参考"].map(label => ({label,action:"查看预设",subtitle:"摄影助手",detail:"预览模组自定义的两个入口。"}))});
+    if (sample === "no-mods") sets.length = 0;
+    const base = [recruit.rows.slice(),tools.rows.slice()];
+    function rebuild() {
+      recruit.rows = base[0].slice();
+      tools.rows = base[1].slice();
+      gallery.rows = [];
+      extra.rows = [];
+      manager.rows = sets.map(mod => {
+        if (mod.enabled) mod.group.rows.push(...mod.rows);
+        const status = mod.enabled ? "已启用" : "已停用";
+        const location = mod.group === gallery ? "单机中心 › CG 鉴赏\n图鉴首页 › CG 鉴赏" :
+          mod.rows.map(row => mod.group.label + " › " + row.label).join("\n");
+        return {label:mod.label,status,subtitle:status + " · v" + mod.version, keywords:mod.id + " " + status,
+          detail:(mod.enabled ? location : "启用后恢复此模组的功能入口。") + "\n" + mod.id,
+          action:mod.enabled ? "停用模组" : "启用模组", toggle() { mod.enabled = !mod.enabled; rebuild(); }};
+      });
+      tools.rows.push(...["经典菜单","关于单机中心"].map(label => ({label, action:"查看", detail:"单机中心自带功能。"})));
+      page.groups.splice(0,page.groups.length,dlc,recruit,tools,...[gallery,extra].filter(g => g.rows.length),manager);
+    }
+    rebuild();
+    if (sample === "mods" || sample === "no-mods") page.group = page.groups.length;
+    if (sample === "custom") page.group = page.groups.indexOf(extra)+1;
+  }
   const notice = document.getElementById("notice");
   function pick(result, row = page.groups[result.group - 1].rows[result.index - 1]) {
     notice.innerHTML = `<section>
@@ -284,7 +317,7 @@
     document.body.classList.add("has-screen");
     notice.className = "screen-dialog";
     const screen = SoloScreen;
-    const size = 24;
+    let size;
     const groups = page.groups.length ? page.groups : [{label: page.title, rows: []}];
     const limit = text => Array.from(text || "").slice(0, 64).join("");
     let group = groups[page.group - 1] ? page.group - 1 : 0;
@@ -299,12 +332,16 @@
     const find = selector => main.querySelector(selector);
     main.innerHTML = screen.layout(page.title, category, query);
     const input = find("#query");
-    find(".screen-groups").innerHTML = groups.map((item, i) =>
-      `<button data-group="${i}" aria-pressed="${i === group}"><span>${ui.escape(item.short || item.label)}</span></button>`).join("");
-    const groupButtons = Array.from(find(".screen-groups").children);
+    function drawGroups() {
+      find(".screen-groups").innerHTML = groups.map((item, i) =>
+        `<button data-group="${i}" aria-pressed="${i === group}"><span>${ui.escape(item.short || item.label)}</span></button>`).join("");
+      find('[data-group][aria-pressed="true"]').scrollIntoView({block:"nearest"});
+    }
+    drawGroups();
 
     find(".screen-bar").classList.toggle("is-dark", !!page.darkField);
     function filter() {
+      size = category().rows[0]?.status ? 6 : 24;
       choices = [];
       category().rows.forEach((row,i) => {
         if (window.SnowCenter.matches(row, query)) choices.push(i);
@@ -356,9 +393,9 @@
         screen.action("物品详情","inspect-source");
       find(".reader-tabs").hidden = !tabs;
       find(".reader-tabs").innerHTML = tabs ? screen.readerTabs(tab) : "";
-      input.placeholder = section.placeholder || "搜索期号或名称";
+      input.placeholder = section.placeholder || (section.rows[0]?.status ? "搜索模组名称或 ID" : "搜索名称或关键词");
       input.setAttribute("aria-label",input.placeholder);
-      groupButtons.forEach((button, i) => button.setAttribute("aria-pressed", String(group === i)));
+      find(".screen-groups").querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(group === i)));
       find(".screen-head h2 span").textContent = kind === "zoom" ? "图片预览" : reading && book.heading ? book.heading : report ? row.label : reading ? "详情" : section.label;
       find(".screen-count").textContent = reading ? book.context || "" : (query ? "匹配 " : "共 ") + count + " 项";
       find(".screen-bar").setAttribute("aria-label",section.label);
@@ -506,6 +543,15 @@
         return draw(".screen-pager button:enabled");
       }
       if (action === "confirm") {
+        if (category().launch) return category().launch();
+        if (active()?.toggle) {
+          const here = category();
+          active().toggle();
+          group = groups.indexOf(here);
+          drawGroups();
+          filter();
+          return draw('[data-choice][aria-pressed="true"]');
+        }
         if (active() && active().children) return enterChild(active().children);
         if (active() && active().report) return readDetail(active().report);
         if (active() && active().reader) return readDetail();
@@ -514,6 +560,8 @@
       }
       let focus = '[data-choice][aria-pressed="true"]';
       if (target !== undefined) {
+        if (groups[+target].launch) return groups[+target].launch();
+        if (groups[+target].direct) return pick({group:+target+1,index:1,query:""});
         if (+target === group) return child || reading ? back() : undefined;
         parents.length = 0;
         child = null;
@@ -591,7 +639,8 @@
   function kit() {
     const screen = SoloScreen;
     const tokens = getComputedStyle(document.documentElement);
-    const colors = ["screen-surface","screen-rail","screen-rail-active","screen-stripe","screen-title","screen-ink","screen-muted","screen-field-edge","screen-option","screen-on","screen-focus","screen-dark-field","screen-dark-hint","screen-dark-focus","entry-blue","entry-glint","entry-hover","entry-pressed","reader-tab","reader-active","reader-card","reader-hover","reader-accent","reader-zoom","reader-source-bg","reader-source-hover","reader-art-well","banner-row","banner-choice","banner-trigger"];
+    const colors = ["screen-surface","screen-rail","screen-rail-active","screen-stripe","screen-title","screen-ink","screen-muted","screen-field-edge","screen-option","screen-on","screen-focus","screen-dark-field","screen-dark-hint","screen-dark-focus","entry-blue","entry-glint","entry-hover","entry-pressed","riki-entry","riki-hover","riki-edge","reader-tab","reader-active","reader-card","reader-hover","reader-accent","reader-zoom","reader-source-bg","reader-source-hover","reader-art-well","banner-row","banner-choice","banner-trigger"];
+    colors.push("mod-enabled","mod-inactive");
     main.innerHTML = `<article class="window kit">
       <h1>单机中心 · 自定义原生窗口</h1>
       <p>本页供作者离线检查。色块、文本与输入框均按原生控件可绘制的形状设计，所有名称和状态为演示数据。</p>
@@ -604,6 +653,10 @@
       </div>
       <p><a href="${link("native","focus-dark")}">深底白字与光标</a>　<a href="${link("native","focus")}">白底深色文字与光标</a></p>
       <p>两种输入框都使用 25 像素文字和 3 像素内描边。输入即时筛选，清除后恢复当前期。按 Enter 不会进入活动。选中项使用蓝紫底，“当前”标记会保留在原期次。</p>
+      <h2>功能入口与模组管理</h2>
+      <p><a href="${link("native","mods")}">管理启停</a>　<a href="${link("native","custom")}">模组自定义分类</a>　<a href="${link("native","no-mods")}">未安装模组</a></p>
+      <p>每个模组只显示一行状态，选中后可查看版本、入口位置与启停操作。停用模组会收起它的所有入口。功能按用途归入各自的分类。</p>
+      <div class="kit-components"><div class="screen-results is-list">${["已启用","已停用"].map((status,i) => screen.result({label:["历期速览","CG 鉴赏"][i],status},i,false,true)).join("")}</div></div>
       <h2>同窗目录与阅读</h2>
       <p><a href="${link("native","child")}">第 36 期子目录</a>　<a href="${link("native","list")}">单分类列表</a>　<a href="${link("native","reader")}">长文分页详情</a></p>
       <p><a href="${link("native","illustrated")}">图文详情</a>　<a href="${link("native","plain")}">无图详情</a></p>
@@ -628,6 +681,8 @@
       <h2>进度与本地回执</h2>
       <p><a href="${link("native","progress")}">基地总览</a>　<a href="${link("native","progress-empty")}">暂无进度</a>　<a href="${link("native","receipt")}">本地回执</a>　<a href="${link("native","receipt-last")}">长回执末页</a></p>
       <p>操作页每页最多 10 行。刷新仅更新本页的演示反馈，返回菜单保留上次选择，× 关闭整个窗口。</p>
+      <h2>图鉴入口</h2><div class="riki-sample">${screen.rikiEntry()}</div>
+      <p>图鉴首页上沿居中，宽 212、高 60，场记板和文字共用一个点击区。<a href="?mode=riki">查看位置示意</a></p>
       <h2>大厅入口</h2>${entrySample()}
       <p>图案和文字共用 177 × 34 的蓝色渐隐按钮。左侧高光宽 3，前 64 为实色。四块 12 × 12 的白色矩形间距 4，左上起点 (13,3)，右上方块上移 1。按下仅改变底色。</p>
       <p><a href="?mode=entry">常态入口</a>　<a href="?mode=entry&state=pressed">按下状态</a></p>
@@ -636,7 +691,8 @@
     </article>`;
     main.querySelector(".screen-tools").innerHTML = screen.action("清空","clear")+screen.action("当前期","current");
     main.onclick = event => {
-      if (event.target.closest("button")) location.search = link("native","default");
+      if (event.target.closest(".riki-entry")) location.href = "movies.html?from=riki";
+      else if (event.target.closest("button")) location.search = link("native","default");
     };
   }
   function entrySample() {
@@ -647,6 +703,12 @@
   }
   if (mode === "native") native();
   else if (mode === "kit") kit();
+  else if (mode === "riki") {
+    main.innerHTML = `<section class="riki-sample" aria-label="图鉴入口位置示意">
+      <header><b>图鉴</b>${SoloScreen.rikiEntry()}<span>返回</span></header>
+      <article>${["角色","武器","后勤","敌人","时装","剧情回顾","探索","纪念品"].map(t=>`<span>${t}</span>`).join("")}</article></section>`;
+    main.querySelector("button").onclick = () => location.href = "movies.html?from=riki";
+  }
   else if (mode === "entry") {
     main.innerHTML = entrySample();
     main.querySelector("button").onclick = () => location.search = link("native");

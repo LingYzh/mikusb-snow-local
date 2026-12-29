@@ -1,8 +1,8 @@
-# 本地 Lua Mod SDK 0.4.1
+# 本地 Lua Mod SDK 0.6.0
 
-[CG 鉴赏 1.1.1](docs/Movies.md) 支持招募影片、主线、活动、首领过场和各类另版。所有分类均支持画面内全屏，退出播放或自然结束后恢复大厅选曲。在「历期招募」或「模组」里打开片库，在「模组 → 模组管理」启停已安装的扩展。便携版用 Center.cmd 体验同样的菜单流程，播放与开关采用离线模拟。
+[CG 鉴赏 1.3.0](docs/Movies.md) 支持招募影片、主线、活动、首领过场和各类另版。所有分类均支持画面内全屏，退出播放或自然结束后恢复来源页音乐。点「单机中心 → CG 鉴赏」或图鉴首页顶部的「CG 鉴赏」直接打开片库。「其他玩法」提供历期速览。「模组」只用于查看安装信息和管理启停。便携版用 Center.cmd 体验同样的菜单流程，播放与开关采用离线模拟。
 
-用一份清单和一个 Lua 文件为「单机中心」增加入口。0.4.1 沿用 API 1。列表、详情和目录共用一个窗口。搜索使用原生编辑器，能显示插入光标和选区。内置中心的[历期 DLC 详情](docs/Center.md)提供开篇梗概、章节、试用、商店和本期关联卡池。点击卡片图片或名称打开游戏原生物品详情，点底部「来源 ›」查看全部来源和附加奖励。点「关联卡池」可进一步浏览名单，按本地编号打开对应招募。普通扩展继续使用现有的声明式接口。
+用一份清单和一个 Lua 文件为「单机中心」增加入口。0.6.0 沿用 API 1。列表、详情和目录共用一个窗口。搜索使用原生编辑器，能显示插入光标和选区。内置中心的[历期 DLC 详情](docs/Center.md)提供开篇梗概、章节、试用、商店和本期关联卡池。点击卡片图片或名称打开游戏原生物品详情，点底部「来源 ›」查看全部来源和附加奖励。点「关联卡池」可进一步浏览名单，按本地编号打开对应招募。普通扩展继续使用现有的声明式接口。
 
 [中文 API](docs/API.md) · [离线调试](docs/Debug.md) · [宿主接口](docs/Host.md) · [原生菜单适配](docs/Native.md) · [类型提示](types/SnowSDK.lua) · [清单规范](schema/manifest.schema.json)
 
@@ -32,16 +32,27 @@ python modsdk.py preview mods/solo_center examples/season_browser --out out/cent
 
 ## 写一个 Mod
 
+如果想让一个模组拥有多个入口，可以直接从[活动手册模板](examples/custom_tab/main.lua)开始。它在「活动工具」提供两个功能，在「模组」共用一个开关。两步就能在终端试用。
+
+```powershell
+python modsdk.py new my.tools --template custom_tab --name "我的手册"
+python modsdk.py debug mods/solo_center my.tools
+```
+
+依次输入 `1`、`group 4` 查看两个入口，输入 `group 5` 管理模组。入口也能加入历期 DLC、历期招募或其他玩法。用法见[入口位置与排序](docs/API.md#入口位置与排序)。
+
 1. 在终端运行 `python modsdk.py new my.first --name "我的第一个菜单"`。如果已创建，直接打开该目录。希望从分组列表开始时，在新工程命令后加 `--template season_browser`。
-2. 用安装了 LuaLS 的编辑器打开新工程。修改 `main.lua` 的详情文字，保留开头的 `---@type SnowSDK`。输入 `SDK.UI.` 可补全页面方法。要同时查看两个示例，可打开 [ModSDK.code-workspace](ModSDK.code-workspace)。
+2. 用安装了 LuaLS 的编辑器打开新工程。修改 `main.lua` 的详情文字，保留开头的 `---@type SnowSDK`。输入 `SDK.UI.` 可补全页面方法。要同时查看所有示例，可打开 [ModSDK.code-workspace](ModSDK.code-workspace)。
 3. 运行 `python modsdk.py debug my.first`。输入 `1` 打开详情。修改并保存脚本后，在预览中输入 `reload` 再选一次。用 `reset` 可单独模拟重登。
 4. 需要断点时运行 `python modsdk.py debug examples/season_browser --break example.season_browser:15`。在菜单中输入 `1`，暂停后用 `locals` 查看变量，`step` 单步，`disable` 取消本轮断点。详见[调试指南](docs/Debug.md)。
 
 | 示例 | 可参考的用途 |
 | --- | --- |
 | [你好，单机玩法](examples/hello/main.lua) | 读取清单信息，注册一个菜单，展示一页详情 |
+| [活动手册](examples/custom_tab/main.lua) | 创建自定义分类，给两个独立功能设置顺序、搜索词与操作文字 |
+| [CG 鉴赏](mods/cg_gallery/main.lua) | 独立侧栏与图鉴快捷入口共用片库，管理开关同时控制两个入口和卡池播放 |
 | [历期速览](examples/season_browser/main.lua) | 获取活动快照，按有无主题首页分组，保留跳号和当前标记，处理空数据与长标题 |
-| [单机中心](mods/solo_center/main.lua) | 展示分类目录、加载其他模组入口，按用户选择进入宿主已提供的功能 |
+| [单机中心](mods/solo_center/main.lua) | 展示分类目录、按各模组的声明安排入口，按用户选择进入宿主已提供的功能 |
 
 ## 检查、回放与构建
 

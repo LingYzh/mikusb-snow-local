@@ -48,6 +48,40 @@ local function checkId(id)
         or id:find("[._%-][._%-]") or id:find("[._%-]$") then error("无效的菜单 id", 3) end
 end
 
+-- Placement is data, never a route or a callback supplied to another Mod.
+local reservedTabs = {["历期dlc"]=true, ["历期招募"]=true, ["其他玩法"]=true, ["模组"]=true, ["模组管理"]=true}
+local function menuInfo(manifest, item, id)
+    local placement = item.placement
+    if placement == nil then placement = item.tab ~= nil and "tab" or "tools" end
+    if placement == "tab" then
+        local tab = text(item.tab, "tab", 7)
+        local key = ""
+        for _, c in utf8.codes(tab) do
+            if not whitespace(c) and c ~= 8203 and c ~= 65279 then key = key .. utf8.char(c) end
+        end
+        if key == "" or reservedTabs[key:lower()] then error("tab 需要可见且不与内置分类重名的名称", 3) end
+    elseif placement ~= "dlc" and placement ~= "recruit" and placement ~= "tools" then
+        error("placement 需要 dlc、recruit、tools 或 tab", 3)
+    elseif item.tab ~= nil then
+        error("只有自定义分类可以指定 tab", 3)
+    end
+    if item.direct ~= nil and (type(item.direct) ~= "boolean" or placement ~= "tab") then
+        error("direct 需要自定义分类和布尔值", 3)
+    end
+    local order = item.order
+    if order == nil then order = 0 end
+    if type(order) ~= "number" or not math.tointeger(order) or order < -999 or order > 999 then
+        error("order 需要 -999 至 999 的整数", 3)
+    end
+    local info = {modId=manifest.id, name=manifest.name, version=manifest.version, id=id,
+        title=text(item.title, "title", 128), placement=placement, tab=item.tab, order=order,
+        direct=item.direct, shortcut=item.shortcut}
+    for key, limit in pairs({short=7, subtitle=128, detail=2048, action=16, keywords=896}) do
+        if item[key] ~= nil then info[key] = text(item[key], key, limit, key == "detail") end
+    end
+    return info
+end
+
 -- Never pass engine rows, host callbacks or a shared configuration table to a Mod.
 local function snapshot(source, extended)
     local result = {}
@@ -113,7 +147,7 @@ end
 
 -- A catalog is one snapshot. The renderer filters it locally and returns the
 -- original group and row numbers. Never serialize author fields or callbacks.
-local function catalog(title, groups, onPick, movies)
+local function catalog(title, groups, onPick, movies, managementGroup)
     if type(onPick) ~= "function" then error("目录需要 onPick 函数", 3) end
     local page = {kind="catalog", title=title, groups={}, group=1, index=1, query=""}
     local items = {}
@@ -125,6 +159,9 @@ local function catalog(title, groups, onPick, movies)
         if type(group) ~= "table" then error("目录分类缺失或格式错误", 3) end
         local view = {label=text(group.label, "分类", 24), short=optional(group.short, "short", 7),
             empty=optional(group.empty, "empty", 128), rows={}}
+        -- A shared tab must always show its list, including after re-enabling a second Mod.
+        local only = managementGroup and #group.rows == 1 and group.rows[1]
+        if only and only.menu and only.menu.direct then view.direct = true end
         page.groups[i], items[i] = view, {}
         for j = 1, arraySize(group.rows) do
             local row = group.rows[j]
@@ -135,6 +172,7 @@ local function catalog(title, groups, onPick, movies)
                 detail=text(row.detail, "detail", 2048, true), action=text(row.action, "action", 16),
                 current=row.current == true,
             }
+            if i == managementGroup then view.rows[j].status = row.status end
             if row.movie ~= nil then
                 if not movies or not movies[row.movie] then error("目录需要有效影片编号", 3) end
                 view.rows[j].movie = row.movie
@@ -144,7 +182,7 @@ local function catalog(title, groups, onPick, movies)
         end
     end
     if not page.groups[1] then error("目录至少需要一个分类", 3) end
-    return {page=page, groups=items, pick=onPick}
+    return {page=page, groups=items, pick=onPick, managementGroup=managementGroup}
 end
 
 local function traceback(err)
@@ -168,9 +206,13 @@ local function run(state, stage, fn, ...)
     return true, nextFrame
 end
 
+local function canManage(host)
+    return host.canManage and host.canManage() == true and host.isModEnabled ~= nil and host.setEnabled ~= nil
+end
+
 local function authorApi(state, manifest)
     local host = state.host
-    local sdk = {version = "0.4.1", apiVersion = 1, Mod = {}, UI = {}, Game = {}, Log = {}}
+    local sdk = {version = "0.6.0", apiVersion = 1, Mod = {}, UI = {}, Game = {}, Log = {}}
     local mod = {id = manifest.id, name = manifest.name, version = manifest.version}
     local function requireStage(stage, operation)
         if state.stage ~= stage then error(operation .. " 不能在当前阶段调用", 3) end
@@ -213,10 +255,16 @@ local function authorApi(state, manifest)
         if id == nil then id = "main" end
         checkId(id)
         if state.ids[id] then error("同一 Mod 内的菜单 id 重复 " .. id, 2) end
-        local title = text(item.title, "title", 128)
-        if item.short ~= nil then text(item.short, "short", 7) end
+        if item.shortcut ~= nil then
+            if item.shortcut ~= "riki" or not state.caps["ui.catalog"] or not state.caps["game.movies"] then
+                error("图鉴入口 shortcut 需要 riki、ui.catalog 和 game.movies", 2)
+            end
+            if state.shortcut then error("一个模组只能声明一次图鉴入口", 2) end
+            state.shortcut = id
+        end
+        local info = menuInfo(manifest, item, id)
         state.ids[id] = true
-        state.menus[#state.menus + 1] = {id=id, label = title, short = item.short, click = item.onClick}
+        state.menus[#state.menus + 1] = {public=info, click=item.onClick}
     end
 
     local function beginPage(title)
@@ -240,7 +288,14 @@ local function authorApi(state, manifest)
 
     function sdk.UI.showCatalog(title, groups, onPick)
         need("ui.catalog")
-        state.nextFrame = catalog(beginPage(title), groups, onPick, state.movieIndex)
+        title = beginPage(title)
+        local managementGroup
+        if state.id == "snow.center" and groups[#groups] and groups[#groups].manageMods then
+            managementGroup = #groups
+            groups = copy(groups)
+            groups[managementGroup] = state.runtime:managementGroup(groups)
+        end
+        state.nextFrame = catalog(title, groups, onPick, state.movieIndex, managementGroup)
     end
 
     function sdk.UI.notify(message)
@@ -327,7 +382,7 @@ local function authorApi(state, manifest)
 
     function sdk.Mod.canManage()
         need("ui.catalog")
-        return state.id == "snow.center" and host.canManage ~= nil and host.canManage() == true
+        return state.id == "snow.center" and canManage(host) == true
     end
 
     function sdk.Mod.openManager()
@@ -429,9 +484,9 @@ function Runtime:add(manifest, loader)
     self.entries[#self.entries + 1] = {manifest = manifest, loader = loader}
 end
 
-function Runtime:available()
+function Runtime:available(modId)
     for _, entry in ipairs(self.entries) do
-        if entry.state ~= false and supported(self.host, entry) then return true end
+        if (not modId or modId == entry.manifest.id) and entry.state ~= false and supported(self.host, entry) then return true end
     end
     return false
 end
@@ -492,37 +547,85 @@ local function resolve(frame, result)
     end
     if not frame.groups or type(result) ~= "table" then return end
     local group, index, query = result.group, result.index, result.query or ""
-    if not frame.groups[group] or not frame.groups[group][index]
-        or not valid(query) or utf8.len(query) > 64 or sanitizeLine(query) ~= query then return end
+    if not frame.groups[group] or not valid(query) or utf8.len(query) > 64 or sanitizeLine(query) ~= query then return end
+    if result.direct then
+        local target = frame.page.groups[result.direct]
+        if not target or not target.direct then return end
+        -- Keep the source tab and search, including a search with no matching rows.
+        frame.page.group, frame.page.index, frame.page.query = group, frame.groups[group][index] and index or 1, query
+        return 1, result.direct
+    end
+    if not frame.groups[group][index] then return end
     frame.page.group, frame.page.index, frame.page.query = group, index, query
     return index, group
 end
 
--- Mod preferences are host-owned. Only the built-in manager can write them.
-local function manager(self, parent, selected, query)
-    local rows = {}
+-- Only the host creates these rows. The management action never calls onClick.
+function Runtime:managementGroup(groups)
+    local rows, locations = {}, {}
+    local writable = canManage(self.host)
+    for _, group in ipairs(groups or {}) do
+        for _, item in ipairs(group.rows) do
+            if item.menu then
+                local id = item.menu.modId
+                locations[id] = locations[id] or {}
+                local direct = item.menu.direct and #group.rows == 1
+                table.insert(locations[id], direct and "单机中心 › " .. group.label or group.label .. " › " .. item.label)
+                if item.menu.shortcut == "riki" then
+                    table.insert(locations[id], "图鉴首页 › " .. item.label)
+                end
+            end
+        end
+    end
     for _, entry in ipairs(self.entries) do
         local m = entry.manifest
         if m.id ~= "snow.center" then
             local active = enabled(self.host, m.id)
-            local pool = false
-            for _, cap in ipairs(m.capabilities) do if cap == "game.poolMovies" then pool = true end end
-            local note = pool and "控制 CG 鉴赏入口和卡池完整播放。下次进入招募时生效。"
-                or "开关仅影响本机的模组入口。停用后仍可在这里重新启用。"
-            rows[#rows+1] = {entry=entry, label=m.name, subtitle=(active and "已启用" or "已停用") .. "　·　v" .. m.version,
-                keywords=m.id, detail=note, action=active and "停用模组" or "启用模组"}
+            local status, note = "已停用", "启用后恢复此模组的功能入口。"
+            if active then
+                if entry.state == false then
+                    status, note = "加载失败", "请检查模组日志，修复后可停用再启用。"
+                elseif not entry.state or (groups and not locations[m.id]) then
+                    status, note = "暂不可用", "当前环境缺少此模组所需的能力。"
+                else
+                    status = "已启用"
+                    note = locations[m.id] and table.concat(locations[m.id], "\n") or "功能入口已按模组设置加载。"
+                end
+            end
+            for _, cap in ipairs(m.capabilities) do
+                if cap == "game.poolMovies" then note = note .. "\n卡池播放设置在下次进入招募时生效。" end
+            end
+            if not writable then note = note .. "\n当前环境只支持查看模组信息。" end
+            rows[#rows+1] = {entry=entry, active=active, writable=writable,
+                label=m.name, status=status, subtitle=status .. " · v" .. clip(m.version, 64),
+                keywords=m.id .. " " .. status, detail=clip(note, 1900) .. "\n" .. m.id,
+                action=not writable and "查看信息" or active and "停用模组" or "启用模组"}
         end
     end
-    local frame = catalog("模组", {{label="模组管理", rows=rows, empty="没有可管理的扩展"}}, function() end)
+    return {label="模组", rows=rows, empty="没有可管理的模组"}
+end
+
+-- API 1 centers built against earlier SDKs can still request a separate page.
+local function manager(self, parent, selected, query)
+    local group = self:managementGroup()
+    group.label = "模组管理"
+    local frame = catalog("模组", {group}, function() end, nil, 1)
     frame.management, frame.parent, frame.owner = true, parent, parent.owner
     frame.page.index, frame.page.query = selected or 1, query or ""
     return frame
 end
 
 local function toggle(self, frame, index)
-    local entry = frame.groups[1][index].entry
+    local row = frame.groups[frame.managementGroup][index]
+    if not row.writable or not canManage(self.host) then
+        local info = detail(row.label, row.subtitle .. "\n\n" .. row.detail)
+        info.parent = frame
+        return info
+    end
+    local entry = row.entry
     local id = entry.manifest.id
-    local nextValue = not enabled(self.host, id)
+    -- Honor the action shown on this page even if preferences changed in the meantime.
+    local nextValue = not row.active
     local ok, changed = pcall(self.host.setEnabled, id, nextValue)
     if not ok or not changed or enabled(self.host, id) ~= nextValue then
         self.host.notify("模组状态保存失败，请重试。")
@@ -533,22 +636,26 @@ local function toggle(self, frame, index)
     end
     entry.state = nil
     self.host.log("info", id, nextValue and "enabled" or "disabled")
-    -- Rebuild the two menus that reference this entry and discard stale callbacks.
+    -- A Mod can own several categories. Rebuild both snapshots, then locate
+    -- management by its new index instead of reusing a stale tab number.
     local root, target = self:collect("snow.center")
     local fresh = target and choose(root, target)
-    if fresh then
-        fresh.parent = frame.parent.parent and root or nil
-        fresh.page.group, fresh.page.query = frame.parent.page.group, ""
-        for i, item in ipairs(fresh.groups[fresh.page.group]) do
-            if item.key == "manager" then fresh.page.index = i; break end
-        end
+    if not fresh or not fresh.groups then return end
+    local previous = frame.management and frame.parent or frame
+    fresh.parent = previous.parent and root or nil
+    root.page.index = target
+    if fresh.managementGroup then
+        fresh.page.group, fresh.page.index, fresh.page.query = fresh.managementGroup, index, frame.page.query
+        if frame.page.simpleGroup then fresh.page.simple, fresh.page.simpleGroup = true, fresh.managementGroup end
+        return fresh
     end
-    return manager(self, fresh or frame.parent, index, frame.page.query)
+    fresh.page.group, fresh.page.index, fresh.page.query = previous.page.group, previous.page.index, previous.page.query
+    return manager(self, fresh, index, frame.page.query)
 end
 
 -- Each presented page has exactly one valid reply. Going back restores the
 -- previous view without rerunning the callback or requerying the game.
-local function show(self, frame, back)
+local function show(self, frame, back, direct)
     local ticket = {}
     self.ticket = ticket
     local function reply(result, exitAll)
@@ -568,8 +675,9 @@ local function show(self, frame, back)
             show(self, frame, back)
             return true
         end
-        if frame.management then
-            show(self, toggle(self, frame, index), back)
+        if group and frame.managementGroup == group then
+            local refreshed = toggle(self, frame, index)
+            if refreshed then show(self, refreshed, back) else back() end
             return true
         end
         local child = choose(frame, index, group)
@@ -588,6 +696,10 @@ local function show(self, frame, back)
         if child then child.parent = frame end
         show(self, child or frame, back)
         return true
+    end
+    if direct then
+        local page = frame.page
+        return reply({group=page.group, index=page.index, query=page.query, direct=direct})
     end
     -- Only the bundled center can identify a season. Keep the lookup out of
     -- the page, its serialized preview and all callbacks exposed to authors.
@@ -621,37 +733,58 @@ function Runtime:resume(group)
     self.origin = nil
     local page = origin.frame.page
     if page.groups and group and page.groups[group] and group ~= page.group then
+        if page.groups[group].direct then return show(self, origin.frame, origin.back, group) end
         page.group, page.index, page.query = group, nil, ""
     end
     return show(self, origin.frame, origin.back)
 end
 
-function Runtime:collect(modId, menuId)
+-- Only movie catalogs are eligible on the game's archive screen. Never
+-- initialize the center or an unrelated gameplay Mod just to draw a shortcut.
+local function movieCatalog(entry)
+    local movies, catalogUI = false, false
+    for _, cap in ipairs(entry.manifest.capabilities) do
+        if cap == "game.movies" then movies = true end
+        if cap == "ui.catalog" then catalogUI = true end
+    end
+    return movies and catalogUI
+end
+
+function Runtime:collect(modId, menuId, shortcut)
     local items, rows, target = {}, {}
     self.menus = items
+    local bound = {}
     for _, entry in ipairs(self.entries) do
-        if supported(self.host, entry) then
+        if (not shortcut or movieCatalog(entry)) and supported(self.host, entry) then
             if entry.state == nil then entry.state = mount(self, entry) end
             if entry.state then
-                local meta = entry.manifest
                 for _, menu in ipairs(entry.state.menus) do
-                    local public = {modId=meta.id, name=meta.name, version=meta.version,
-                        id=menu.id, title=menu.label, short=menu.short}
-                    items[#items + 1] = {owner=entry.state, click=menu.click, public=public}
-                    rows[#rows + 1] = {label = menu.label, short = menu.short}
-                    if modId == meta.id and menu.id == (menuId or "main") then target = #items end
+                    local public = menu.public
+                    if public.shortcut then
+                        if bound[public.shortcut] then
+                            public = copy(public)
+                            public.shortcut = nil
+                        else
+                            bound[public.shortcut] = true
+                        end
+                    end
+                    if not shortcut or public.shortcut == shortcut then
+                        items[#items + 1] = {owner=entry.state, click=menu.click, public=public}
+                        rows[#rows + 1] = {label=public.title, short=public.short}
+                        if modId == public.modId and public.id == (menuId or "main") then target = #items end
+                    end
                 end
             end
         end
     end
-    local root = {root=true, items=items, page={kind="list", title="模组", rows=rows}}
+    local root = {root=true, items=items, page={kind="list", title="扩展功能", rows=rows}}
     return root, target
 end
 
-function Runtime:open(onBack, modId, menuId)
+function Runtime:open(onBack, modId, menuId, shortcut)
     self.ticket, self.origin = nil, nil
     local back = onBack or function() end
-    local root, target = self:collect(modId, menuId)
+    local root, target = self:collect(modId, menuId, shortcut)
     if modId then
         if not target then return false end
         local page = choose(root, target)

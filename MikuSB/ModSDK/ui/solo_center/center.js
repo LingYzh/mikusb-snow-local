@@ -122,7 +122,12 @@ window.SnowCenter = (() => {
       return false;
     }
 
-    function chooseGroup(next) {
+    function chooseGroup(next, navigate = true) {
+      if (groups[next].launch || groups[next].direct) {
+        if (!navigate) return find(`[data-category="${next}"]`).focus();
+        if (groups[next].launch) return groups[next].launch();
+        return onPick({group:next+1,index:1,query:""});
+      }
       if (next !== group) {
         group = next;
         index = 0;
@@ -169,7 +174,7 @@ window.SnowCenter = (() => {
       else if (key === "/" && !editing && !expanded) find("#query").focus();
       else if (editing && (key === "Enter" || delta) && filtered.length) selectRow(index, true);
       else if (editing) return;
-      else if (onRail && delta) chooseGroup((group + delta + groups.length) % groups.length);
+      else if (onRail && delta) chooseGroup((Number(target.dataset.category) + delta + groups.length) % groups.length, false);
       else if (onRail && key === "Enter" && Number(target.dataset.category) !== group) {
         chooseGroup(Number(target.dataset.category));
       }

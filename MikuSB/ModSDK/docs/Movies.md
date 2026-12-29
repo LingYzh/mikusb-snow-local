@@ -1,16 +1,18 @@
-# CG 鉴赏 1.1.1 和卡池完整播放
+# CG 鉴赏 1.3.0 和卡池完整播放
 
-从「单机中心 → 历期招募 → CG 鉴赏」进入片库。也可以在「模组」里选择「CG 鉴赏」。选择一部影片后点「播放 CG」。搜索支持角色名、武器名和招募名称，例如「卜卜灵鉴」「薪烛明痕」或「镜心呈慕」。
+在「单机中心」左侧点独立的「CG 鉴赏」，或在游戏图鉴首页点顶部的场记板按钮。两个入口都会直接打开同一片库。选择一部影片后点「播放 CG」。搜索支持角色名、武器名和招募名称，例如「卜卜灵鉴」「薪烛明痕」或「镜心呈慕」。
 
 - 「上一部」「下一部」沿当前搜索结果循环。「切换至和谐版」「切换至另版」或「切换至主版」从头播放与当前片目配对的版本。「重新播放」从头播放当前版本。
 - 点右上角「全屏」隐藏播放器边框，保持播放位置和声音。画面按 16∶9 居中，适配窗口大小，必要时留黑边。点画面或按 Esc 恢复控制栏。片尾自动恢复。系统分辨率和游戏窗口模式保持原样。
-- 「返回片库」或 Esc 回到开始播放前的分类、筛选和所选条目。「×」直接关闭整个中心。浏览和播放不会调用抽取、切期、购买或领奖。
-- 在「单机中心 → 模组 → 模组管理」选中「CG 鉴赏」，点「停用模组」。片库入口会隐藏，下次进入招募使用基础展示逻辑。「启用模组」可以恢复。单机中心保留，确保开关始终有入口。
+- 「返回片库」或 Esc 回到开始播放前的分类、筛选和所选条目。从中心进入时，返回会保留上一栏的搜索和选择，「×」关闭整个中心。从图鉴进入时，点「返回图鉴」或「×」留在原图鉴首页。浏览和播放不会调用抽取、切期、购买或领奖。
+- 在「单机中心 → 模组」选中「CG 鉴赏」，点「停用模组」。两个片库入口都会隐藏，下次进入招募使用基础展示逻辑。「启用模组」可以恢复。单机中心保留，确保开关始终有入口。
 - 开关由本机客户端的用户设置保存。首次默认启用。用户主动操作时才会写入 `SnowSDK.Mod.snow.cg_gallery.enabled`，不会改动服务端的存档或首次观看标志。此处只管理随本地包安装的扩展，安装和删除源码仍通过显式构建完成。
 
-## 播放后的大厅音乐
+## 播放后的音乐
 
-进入播放器时暂停大厅音乐。连续换片、重播、切换版本与进出全屏共用这一次暂停。播放完毕、返回片库、关窗或载入失败时，播放器清理自己的音轨和延迟事件，再恢复大厅选曲。自选音乐优先，正在使用的互动皮肤可保留自己的曲目，其余情况由游戏的大厅选曲逻辑处理。此过程不保存音乐设置。若已离开大厅或游戏暂时禁用背景音乐切换，播放器不会给其他页面强行选曲。
+从图鉴首页播放时，退出后恢复图鉴选曲，优先沿用图鉴自选音乐。图鉴没有独立曲目时沿用大厅音乐。
+
+从单机中心进入播放器时暂停大厅音乐。连续换片、重播、切换版本与进出全屏共用这一次暂停。播放完毕、返回片库、关窗或载入失败时，播放器清理自己的音轨和延迟事件，再按来源页恢复选曲。自选音乐优先，正在使用的互动皮肤可保留自己的曲目，其余情况由游戏的大厅选曲逻辑处理。此过程不保存音乐设置。若已离开大厅或游戏暂时禁用背景音乐切换，播放器不会给其他页面强行选曲。
 
 本地调试日志中的 `movies.music` 记录暂停和恢复路径，不记录曲名或账号。复查时可先记下大厅音乐，在「主线过场 → 序幕·镜组 0123」中途返回，再播放到结束。两次回到大厅应保持原选曲。歌曲是否从同一秒续播取决于游戏音频引擎。
 
@@ -65,7 +67,7 @@
 
 ```powershell
 python -B .\modsdk.py check .\mods\solo_center .\examples\season_browser .\mods\cg_gallery
-python -B .\modsdk.py debug .\mods\solo_center .\examples\season_browser .\mods\cg_gallery --steps "1,group 2,2,enter,query 卜卜灵鉴,1,enter,back,quit"
+python -B .\modsdk.py debug .\mods\solo_center .\examples\season_browser .\mods\cg_gallery --steps "1,group 4,query 卜卜灵鉴,1,enter,back,quit"
 python -B .\modsdk.py debug .\mods\cg_gallery --steps "1,group 5,query 极深天穹,1,enter,back,quit"
 python -B .\modsdk.py preview .\mods\cg_gallery --out .\Films.html
 ```
@@ -76,7 +78,7 @@ python -B .\modsdk.py preview .\mods\cg_gallery --out .\Films.html
 
 [模组入口](../mods/cg_gallery/main.lua)和[清单](../mods/cg_gallery/manifest.json)是可运行示例。仍使用 API 1。`game.movies` 提供只读目录和用户触发的影片页。通过 `SDK.Game.getMovies("all")` 读到 `SnowMovie[]`，将 `movie.id` 填到目录行的 `movie`，在该页 `onPick` 中调用 `SDK.Game.playMovie(row.movie)`。编号不允许替换为自定义文件路径或网络地址。获取和创建带影片行的目录应在同一回调中完成。
 
-SDK 0.4.1 的 `getMovies()` 和 `getMovies("pool")` 保持只返回招募影片。`getMovies("scene")` 只返回过场。将 `collection` 的 `story`、`event`、`boss` 用于分组，`seconds` 用于片长，`caption` 和 `keywords` 用于展示及搜索。`sound` 可为 `timeline`、`embedded`、`both` 或 `unconfirmed`，依次表示剧情音效、文件内音轨、两者都有、未确认。`source` 中 `mapped` 和 `declared` 表示有版本配置记录，`extra` 和 `cutscene` 只表示找到了另一份文件，`single` 表示单版过场。只在快照含 `pair` 时提供切换。SDK 不把文件路径、声音事件和播放对象传给扩展。
+SDK 0.6.0 的 `getMovies()` 和 `getMovies("pool")` 保持只返回招募影片。`getMovies("scene")` 只返回过场。将 `collection` 的 `story`、`event`、`boss` 用于分组，`seconds` 用于片长，`caption` 和 `keywords` 用于展示及搜索。`sound` 可为 `timeline`、`embedded`、`both` 或 `unconfirmed`，依次表示剧情音效、文件内音轨、两者都有、未确认。`source` 中 `mapped` 和 `declared` 表示有版本配置记录，`extra` 和 `cutscene` 只表示找到了另一份文件，`single` 表示单版过场。只在快照含 `pair` 时提供切换。SDK 不把文件路径、声音事件和播放对象传给扩展。
 
 `game.poolMovies` 是可选的卡池展示能力，依赖 `game.movies`，同一组合只接受一个提供方。这项声明让原生适配在进入卡池时直接读取开关，不需要先打开单机中心。卡池等待真实播放结束事件，武器 UP 走异步 `OpenPlay` 和 `Seek(0)`，角色 UP 使用自己的播放器，常驻武器保留原生循环。切池或关窗会使旧回调失效。完整项目在构建参数中显式加入 `--mod ModSDK\mods\cg_gallery`。省略该模组且没有其他影片提供方时，SDK 不添加播放器适配或两个 UP 组件变换。详见[客户端构建说明](Native.md)。
 

@@ -97,9 +97,9 @@ function login()
 end
 function openMods()
     NativeSoloMenu.Open()
-    assert(window.rows[#window.rows][1] == "模组")
+    assert(window.rows[#window.rows][1] == "扩展功能")
     press(#window.rows)
-    assert(window.title == "模组")
+    assert(window.title == "扩展功能")
 end
 GetTime = function() return 1800000000 end
 IsInTime = function(a, b) return a <= GetTime() and GetTime() < b end
@@ -142,11 +142,11 @@ class NativeBridge(unittest.TestCase):
             login()
             NativeSoloMenu.Open()
             local expected = {"体力补给", "基地总览", "历期 DLC", "历期招募", "通行证", "补签",
-                "星愿", "棋盘任务", "世界首领", "暗区", "战绩里程", "本机问卷", "反馈记录", "原问卷", "模组"}
+                "星愿", "棋盘任务", "世界首领", "暗区", "战绩里程", "本机问卷", "反馈记录", "原问卷", "扩展功能"}
             assert(#window.rows == #expected)
             for i, label in ipairs(expected) do assert(window.rows[i][1] == label) end
             press(#window.rows)
-            assert(window.title == "模组" and #window.rows == 2 and reads == 0)
+            assert(window.title == "扩展功能" and #window.rows == 2 and reads == 0)
             assert(focus(1) == "历期速览" and focus(2) == "你好，单机玩法")
             press(1)
             assert(window.title == "历期速览" and reads == 1)
@@ -168,7 +168,7 @@ class NativeBridge(unittest.TestCase):
             press("ok")
             press()
             press()
-            assert(window.title == "模组" and selected == 23 and reads == 1)
+            assert(window.title == "扩展功能" and selected == 23 and reads == 1)
             press(2)
             assert(window.text:find("这是我的第一个菜单扩展。"))
             press()
@@ -274,11 +274,11 @@ class NativeBridge(unittest.TestCase):
             local old = press(#window.rows, true)
             old.ok()
             frame()
-            assert(window.title == "模组")
+            assert(window.title == "扩展功能")
             press(2)
             assert(window.kind == "MessageBox")
             press()
-            assert(window.title == "模组")
+            assert(window.title == "扩展功能")
         """)
 
     def test_lazy_load_lexical_scope_and_session_reset(self):

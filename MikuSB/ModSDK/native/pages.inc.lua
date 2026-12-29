@@ -31,7 +31,7 @@ local function asPage(source,nav)
             keywords=detail,action=action or (row.summary and "查看进度" or "确定")}
     end
     local fromPeriod = title:match("^第 %d+ 期 DLC$")
-    return {title=title, brand=nav and nav.title or "模组", group=1,
+    return {title=title, brand=nav and nav.title or "单机中心", group=1,
         groups={{label=title,rows=rows}},nav=nav, list=true,article=source.text,
         index=source.index or 1, query=source.query or "",backLabel="返回上一级",
         hint=fromPeriod and "搜索本期内容" or "搜索名称或关键词"}

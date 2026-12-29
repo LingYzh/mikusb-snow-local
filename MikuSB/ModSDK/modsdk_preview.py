@@ -73,7 +73,9 @@ def catalog_json(page, icons=None):
     data["groups"] = []
     for group in page["groups"]:
         entry = {key: group[key] for key in ("label", "short", "empty") if group.get(key) is not None}
-        fields = ("label", "short", "subtitle", "keywords", "detail", "action", "current", "movie")
+        if group.get("direct") is True and len(group["rows"]) == 1:
+            entry["direct"] = True
+        fields = ("label", "short", "subtitle", "keywords", "detail", "action", "current", "movie", "status")
         entry["rows"] = [{key: row[key] for key in fields if key in row} for row in group["rows"]]
         data["groups"].append(entry)
     if any(row.get("movie") for group in data["groups"] for row in group["rows"]):
@@ -136,11 +138,12 @@ def document(page, icons=None):
         demo = asset("movie_demo.js")
         sample = _section(demo, ' const root=document.querySelector', ' if(!manager) for(const g of groups)')
         demo = demo.replace(sample, """
- const root=document.querySelector("#preview"), manager=false;
+ const root=document.querySelector("#preview"), manager=false, from=null;
  const groups=JSON.parse(document.getElementById("catalog-data").textContent).groups;
  const indexById=new Map(groups.flatMap(g=>g.rows.map(m=>[m.movie,m])));
  for (const row of indexById.values()) row.pair=indexById.get(row.pairId);
-""").replace('location.href="index.html"', 'location.reload()')
+ function returnToSource(){location.reload()}
+""")
         script = asset("components.js") + "\n" + asset("movies.js") + "\n" + demo
     if re.search(r"</(?:script|style)\b", css + script, re.I) or re.search(r"@import|url\s*\(", css, re.I):
         raise core.SDKError("离线预览组件包含外链资源或提前结束的标签。")

@@ -53,5 +53,11 @@ local function openLibrary()
 end
 
 gallery:onReady(function()
-    SDK.UI.addMenu({title=gallery.name, onClick=openLibrary})
+    SDK.UI.addMenu({
+        title=gallery.name, tab=gallery.name, direct=true, shortcut="riki", action="打开片库",
+        subtitle="角色与武器影片 · 剧情过场 · 版本对照",
+        detail="按片名、角色或武器搜索，独立点播不会发起招募。可全屏播放或切换版本。",
+        keywords="角色 武器 重播 影片 主线 活动 过场 版本 CG 鉴赏",
+        onClick=openLibrary,
+    })
 end)

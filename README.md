@@ -21,7 +21,7 @@ It does **not** distribute the target client, client assets, downloaded data, ac
 - WPF 启动器与客户端按会话同步本机端口。正常启动不改 hosts、VPN、系统代理、端口转发或保留范围。
 - 从启动器开服和启动游戏均不弹命令行窗口。退出游戏后，在 **控制台 → 保存并停止** 中正常关服。
 - 新建账号默认全解锁，已有账号沿用原存档。支持角色试用、常规关卡与日常领奖、基地任务、队员养成、部分单人活动和小游戏。需要独立战斗服务器、跨服排行或外部资格的内容仍有限制。
-- 启动器 2.4.1 支持同一 Windows 账号跨权限查看服务状态和端口。[单机中心](MikuSB/ModSDK/docs/Center.md)提供历期 DLC、历期招募与模组管理。[CG 鉴赏 1.1.1](MikuSB/ModSDK/docs/Movies.md)在播完或提前返回时恢复大厅选曲。
+- 启动器 2.4.1 支持同一 Windows 账号跨权限查看服务状态和端口。[单机中心](MikuSB/ModSDK/docs/Center.md)提供历期 DLC、历期招募与模组管理。[CG 鉴赏 1.3.0](MikuSB/ModSDK/docs/Movies.md)支持从单机中心独立栏目和图鉴首页进入，播完或提前返回时恢复来源页选曲。
 
 ## Requirements / 环境要求
 
@@ -214,7 +214,7 @@ The script publishes a self-contained ARM64 runtime (`linux-arm64`) using direct
 
 The optional [client overlay](MikuSB/ClientPatch/README.md) is built separately from matching local client files. Setup leaves the game directory untouched. The gallery plays videos from the installed client. This repository contains the [Lua SDK](MikuSB/ModSDK/README.md), adapters and tests.
 
-部署脚本只更新本地运行环境。游戏内界面需使用匹配客户端版本的[自制活动包](MikuSB/ClientPatch/README.md)。更新前请单独备份现有自制包。启用单机中心后，从大厅右上角或设置末尾打开「单机中心 → 历期招募」，可以浏览当期、常驻和往期招募，也可以进入「CG 鉴赏」。视频均来自本机客户端。模组开发、类型提示与离线调试见 [Lua SDK 0.4.1](MikuSB/ModSDK/README.md)。
+部署脚本只更新本地运行环境。游戏内界面需使用匹配客户端版本的[自制活动包](MikuSB/ClientPatch/README.md)。更新前请单独备份现有自制包。启用单机中心后，从大厅右上角或设置末尾打开「单机中心 → 历期招募」，可以浏览当期、常驻和往期招募。独立点播请选「单机中心 → CG 鉴赏」，也可点图鉴首页顶部的场记板。视频均来自本机客户端。「模组」只管理已安装模组，已启用的功能由作者指定分类或创建独立侧栏。模组开发、类型提示与离线调试见 [Lua SDK 0.6.0](MikuSB/ModSDK/README.md)。
 
 ## Local shop and monthly card / 本地商城与月卡
 

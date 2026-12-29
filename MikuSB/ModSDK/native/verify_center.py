@@ -100,6 +100,7 @@ def replay(source: Path, review: Path, outputs: dict[str, str], prefix: str, his
         api = extract(gacha, "function Gacha.GetMediaPath(", "function Gacha.CollectNewPoolRes()")
         api += "\n" + extract(gacha, "-- Generated from the local inventory.", "function Gacha.PullOpenTime()")
         movie_test = (HERE / "verify_movies.lua").read_text(encoding="utf-8")
+        archive_test = (HERE / "verify_riki.lua").read_text(encoding="utf-8")
         music = extract(harness.raw("UMG/UI.lua"), "function UI.PlayMusicByName(uiName)", "function UI.SnapShoot(")
         skin = extract(harness.raw("Preview/PreviewMain.lua"), "function PreviewMain.IsSkinMain()", "local sNewSceneKey")
 
@@ -116,6 +117,8 @@ def replay(source: Path, review: Path, outputs: dict[str, str], prefix: str, his
             lua.execute("Gacha = Gacha or {}\n" + api, name="@Gacha.lua:movies")
             lua.execute(music, name="@UI.lua:PlayMusicByName")
             lua.execute("PreviewMain=PreviewMain or {}\n" + skin, name="@PreviewMain.lua:IsSkinMain")
+            lua.globals().RikiMain = lua.execute(harness.raw("UMG/riki/umg_riki_main.lua"), name="@umg_riki_main.lua")
+            lua.globals().archiveReplay = lua.execute(archive_test, name="@verify_riki.lua")
             lua.globals().movieReplay = lua.execute(movie_test, name="@verify_movies.lua")
         if renderer in ("自绘窗口", "画布中断回退", "CG 鉴赏"):
             lua.globals().canvasReplay = lua.execute(canvas, name="@verify_canvas.lua")
@@ -133,6 +136,7 @@ def replay(source: Path, review: Path, outputs: dict[str, str], prefix: str, his
                 print("通过 33 部武器影片重播、19 组角色对照、97 个过场文件与 24 组过场切换。")
                 print("已模拟延迟打开、超时重试、全屏时调整窗口、取消音效和返回片库。")
                 print("通过原生大厅选曲、自选曲、互动皮肤、禁用切换和中断过场恢复。")
+                print("通过图鉴首页直达、停用、遮挡避让、返回与图鉴音乐恢复。")
 
 
 def main():

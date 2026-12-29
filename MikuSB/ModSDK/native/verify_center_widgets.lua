@@ -304,11 +304,7 @@ click(items[#items].BtnClick)
 frame()
 assert(not UI.IsOpen("SetUp") and saves == saved + 1)
 
-local function cover(screen)
-    -- A stack load calls OnOpen again on every child, with no filter data.
-    PreviewMain.HiddenCard, main.StopAnimation = nothing, nothing
-    local overlay = UI.OpenByType("MessageBox",UE4.EUIType.Stack,"临时覆盖",nothing,nothing,false,true,nothing)
-    assert(overlay and not screen:IsOpen())
+local function closeToMain(overlay)
     -- Reactivating Main always refreshes the native questionnaire. Count
     -- this exact no-op separately from all progress/season mutations.
     local originalWrite, refreshes = me.SetAttribute, 0
@@ -323,12 +319,19 @@ local function cover(screen)
     me.SetAttribute = originalWrite
     Questionnaire.GROUPID, Questionnaire.SUBID_CURRENT = groupId, subId
     assert(refreshes==1)
+end
+local function cover(screen)
+    -- A stack load calls OnOpen again on every child, with no filter data.
+    PreviewMain.HiddenCard, main.StopAnimation = nothing, nothing
+    local overlay = UI.OpenByType("MessageBox",UE4.EUIType.Stack,"临时覆盖",nothing,nothing,false,true,nothing)
+    assert(overlay and not screen:IsOpen())
+    closeToMain(overlay)
     assert(UI.GetUI(screen.sName)==screen and screen:IsOpen())
 end
 if canvasReplay and not canvasFailure then
     canvasReplay.run({
         cover=cover, main=main, message=message, answer=answer, back=back, shop=function() return shop end,
-        unchanged=unchanged, relogin=relogin, houseQuery=houseQuery,
+        unchanged=unchanged, relogin=relogin, houseQuery=houseQuery, closeToMain=closeToMain,
     })
     if movieReplay then
         unchanged()
@@ -543,12 +546,17 @@ if not legacyMode then
     accept()
     answer("恢复默认期并保存", false)
     tap(1, "模组")
+    assert(#row(3) == 1)
+    detail("查看信息")
+    tap(1, "其他玩法")
+    search("", "历期速览")
     tap(3, "历期速览")
     accept()
     assert(#screen("历期速览") == 2)
     pickReal(nil, false)
-    selected(1, "模组")
+    selected(1, "其他玩法")
     selected(3, "历期速览")
+    search("历期速览", "经典菜单")
     tap(3, "经典菜单")
     accept()
     rows = screen("单机玩法 · 选择后点确定")
@@ -622,10 +630,18 @@ pickReal(nil, false)
 home()
 unchanged()
 
--- Open the second, real Mod and return to its original catalog category.
+-- Only information is available from the read-only manager.
 pickReal(4)
-assert(screen("模组")[2].text.value == "历期速览")
+assert(#screen("模组")==2 and screen("模组")[2].text.value == "历期速览")
 pickReal(2)
+answer("其他玩法 › 历期速览", false)
+pickReal(nil, false)
+home()
+-- Open the second, real Mod and return to its original catalog category.
+pickReal(3)
+rows = screen("其他玩法")
+assert(rows[#rows-2].text.value == "历期速览")
+pickReal(#rows-2)
 answer("历期速览", true)
 assert(#screen("历期速览") == 2)
 pickReal(1)
@@ -637,7 +653,7 @@ screen("有主题首页（1 期）")
 pickReal(nil, false)
 screen("历期速览")
 pickReal(nil, false)
-screen("模组")
+screen("其他玩法")
 pickReal(nil, false)
 home()
 pickReal(nil, false)
@@ -674,11 +690,11 @@ unchanged()
 click(main.BtnSurvey)
 pickReal(3)
 rows = screen("其他玩法")
-assert(rows[2].text.value == "体力补给" and rows[#rows].text.value == "恢复默认期")
+assert(rows[2].text.value == "体力补给" and rows[#rows-3].text.value == "恢复默认期")
 pickReal(2)
 answer("体力补给", false)
 unchanged()
-pickReal(#rows)
+pickReal(#rows-3)
 answer("恢复默认期", true)
 answer("恢复默认期并保存", false)
 screen("其他玩法")
@@ -686,13 +702,14 @@ pickReal(nil, false)
 home()
 unchanged()
 
-pickReal(4)
-rows = screen("模组")
-assert(rows[#rows].text.value == "经典菜单")
-pickReal(#rows)
+pickReal(3)
+rows = screen("其他玩法")
+assert(rows[#rows-1].text.value == "经典菜单")
+pickReal(#rows-1)
 answer("经典菜单", true)
 rows = screen("单机玩法 · 选择后点确定")
 assert(rows[3].text.value == "历期 DLC" and rows[4].text.value == "历期招募")
+assert(rows[#rows].text.value == "单机中心")
 pickReal(nil, false)
 unchanged()
 
